@@ -373,7 +373,8 @@
 }
 
 .wl-section .wl-url-row,
-.wl-section .wl-thumbs {
+.wl-section .wl-thumbs,
+.wl-section .wl-checklist {
   align-self: stretch;
 }
 
@@ -458,6 +459,155 @@
   flex: 1;
 }
 
+/* ---------- Tags ---------- */
+
+/* Family & Friends' filter: an Explorer-style toolbar. The buttons are flat until you point at one, and the chosen one stays pressed in. */
+.wl-filter {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-bottom: 1px solid #c5c2b2;
+  background: linear-gradient(to bottom, #faf9f4, #e8e5d6);
+}
+
+.wl-filter-label {
+  margin-right: 3px;
+  color: #555;
+}
+
+.wl-filter-btn {
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  color: #000;
+  font: 11px var(--font-ui);
+}
+
+.wl-filter-btn:hover {
+  border-color: #c3bfa9;
+  background: #f8f7f1;
+}
+
+.wl-filter-btn[aria-pressed='true'] {
+  border-color: #316ac5;
+  background: #c1d2ee;
+  box-shadow: inset 1px 1px 2px rgb(0 0 0 / 18%);
+}
+
+/* The small labels on a card, in the pale yellow XP used for its tooltips. */
+.wl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.wl-chip {
+  padding: 0 6px;
+  border: 1px solid #766f55;
+  background: #ffffe1;
+  color: #000;
+  font-size: 10px;
+  line-height: 1.5;
+  box-shadow: 1px 1px 0 rgb(0 0 0 / 18%);
+}
+
+/* The item editor's tags: a white list box of XP checkboxes. */
+.wl-checklist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+  gap: 3px 12px;
+  max-height: 112px;
+  overflow-y: auto;
+  padding: 5px 8px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+}
+
+.wl-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wl-check:has(input:disabled) {
+  color: #8a8a80;
+}
+
+/* The Tags window (it sits over the whole Wishlist, like the picture viewer): a beige dialog with the list in a white panel. */
+.wl-tagman-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--xp-beige);
+}
+
+.wl-tagman-add {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.wl .wl-tagman-add button,
+.wl .wl-taglist button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.wl-taglist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid #919b9c;
+  background: #fff;
+}
+
+.wl-taglist:empty {
+  display: none;
+}
+
+.wl-taglist li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 8px;
+  border-bottom: 1px solid #eee;
+}
+
+.wl-taglist li:last-child {
+  border-bottom: 0;
+}
+
+.wl-taglist form {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+}
+
+.wl-tagname {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.wl-taglist small {
+  color: #777;
+}
+
+.wl-taglist .wl-grow {
+  flex: 1 1 100%;
+}
+
 /* ---------- Picture viewer ---------- */
 
 .wl-viewer {
@@ -528,6 +678,14 @@
 }
 
 @media (pointer: coarse) {
+  .wl-filter-btn {
+    padding: 5px 12px;
+  }
+
+  .wl-check {
+    padding-block: 4px;
+  }
+
   .wl-row {
     padding-block: 7px;
   }

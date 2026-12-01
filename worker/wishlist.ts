@@ -1,8 +1,10 @@
 import { isAdmin, isMember, type UserId } from './users'
 import {
+  isUuid,
   LIMITS,
   parseClaimName,
   parseItem,
+  parseTagName,
   readImageIds,
   readUrls,
   sniffImage,
@@ -28,8 +30,6 @@ import {
  */
 
 const IMAGE_CACHE_S = 7 * 24 * 3600
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value)
 
 interface ItemRow {
   id: string
@@ -59,6 +59,7 @@ interface Item {
   notes: string
   urls: WishUrl[]
   images: string[]
+  tagIds: string[]
   /** Only present when the viewer may see purchases: null = nobody has bought it. Left out entirely otherwise. */
   claim?: Claim | null
 }
@@ -76,7 +77,7 @@ const INERT = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 }
 
-const toItem = (row: ItemRow, withClaim: boolean): Item => {
+const toItem = (row: ItemRow, withClaim: boolean, tagIds: string[]): Item => {
   const item: Item = {
     id: row.id,
     name: row.name,
@@ -86,6 +87,7 @@ const toItem = (row: ItemRow, withClaim: boolean): Item => {
     notes: row.notes,
     urls: readUrls(row.urls),
     images: readImageIds(row.images),
+    tagIds,
   }
   if (withClaim) item.claim = row.claim_name ? { name: row.claim_name, at: row.claim_at ?? 0 } : null
   return item
@@ -143,6 +145,9 @@ async function revealed(env: Env): Promise<boolean> {
  *   POST   /items/<id>/images               add a picture (the raw file)     (Trent)
  *   DELETE /items/<id>/images/<image>       remove a picture                 (Trent)
  *   PUT    /order                           reorder: { ids: [...] }          (Trent)
+ *   POST   /tags                            add a tag: { name }              (Trent)
+ *   PUT    /tags/<id>                       rename a tag: { name }           (Trent)
+ *   DELETE /tags/<id>                       delete a tag (it comes off every item)   (Trent)
  *   PUT    /reveal                          { revealed: boolean }            (Trent)
  *   POST   /items/<id>/claim                { name }: "I bought this"        (Family & Friends)
  *   DELETE /items/<id>/claim                undo a claim                     (Family & Friends)
@@ -197,6 +202,11 @@ async function route(request: Request, env: Env, user: UserId): Promise<Response
     if (a === 'items' && isUuid(id) && b === 'images' && isUuid(imageId) && parts.length === 4 && method === 'DELETE') {
       return await removeImage(env, id, imageId)
     }
+    if (a === 'tags' && id === undefined && method === 'POST') return await createTag(request, env)
+    if (a === 'tags' && isUuid(id) && b === undefined) {
+      if (method === 'PUT') return await renameTag(request, env, id)
+      if (method === 'DELETE') return await deleteTag(env, id)
+    }
     if (a === 'order' && parts.length === 1 && method === 'PUT') return await reorder(request, env)
     if (a === 'reveal' && parts.length === 1 && method === 'PUT') return await setReveal(request, env)
     return gone()
@@ -220,7 +230,18 @@ async function list(env: Env, user: UserId): Promise<Response> {
           ORDER BY i.position, i.created_at`,
       ).all<ItemRow>()
     : await env.DB.prepare('SELECT * FROM wishlist_items ORDER BY position, created_at').all<ItemRow>()
-  return json({ ok: true, admin: isAdmin(user), revealed: isRevealed, items: results.map((row) => toItem(row, withClaims)) })
+  // Tags belong to the item, not to anyone's purchase, so everyone gets them and they never touch the claims table.
+  const tags = await env.DB.prepare('SELECT id, name FROM wishlist_tags ORDER BY name COLLATE NOCASE').all<{ id: string; name: string }>()
+  const links = await env.DB.prepare('SELECT item_id, tag_id FROM wishlist_item_tags').all<{ item_id: string; tag_id: string }>()
+  const tagIdsOf = new Map<string, string[]>()
+  for (const link of links.results) tagIdsOf.set(link.item_id, [...(tagIdsOf.get(link.item_id) ?? []), link.tag_id])
+  return json({
+    ok: true,
+    admin: isAdmin(user),
+    revealed: isRevealed,
+    tags: tags.results,
+    items: results.map((row) => toItem(row, withClaims, (tagIdsOf.get(row.id) ?? []).sort())),
+  })
 }
 
 async function serveImage(request: Request, env: Env, imageId: string): Promise<Response> {
@@ -250,12 +271,13 @@ async function createItem(request: Request, env: Env): Promise<Response> {
   const i = parsed.value
   const id = crypto.randomUUID()
   const now = Date.now()
-  await env.DB.prepare(
-    `INSERT INTO wishlist_items (id, name, msrp_cents, expected_cents, max_cents, notes, urls, images, position, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?8, ?5, ?6, '[]', (SELECT COALESCE(MAX(position), 0) + 1 FROM wishlist_items), ?7, ?7)`,
-  )
-    .bind(id, i.name, i.msrpCents, i.expectedCents, i.notes, JSON.stringify(i.urls), now, i.maxCents)
-    .run()
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO wishlist_items (id, name, msrp_cents, expected_cents, max_cents, notes, urls, images, position, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?8, ?5, ?6, '[]', (SELECT COALESCE(MAX(position), 0) + 1 FROM wishlist_items), ?7, ?7)`,
+    ).bind(id, i.name, i.msrpCents, i.expectedCents, i.notes, JSON.stringify(i.urls), now, i.maxCents),
+    ...tagStatements(env, id, i.tagIds),
+  ])
   return json({ ok: true, id }, 201)
 }
 
@@ -263,11 +285,61 @@ async function updateItem(request: Request, env: Env, id: string): Promise<Respo
   const parsed = parseItem(await readJson(request))
   if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
   const i = parsed.value
-  const result = await env.DB.prepare(
-    `UPDATE wishlist_items SET name = ?2, msrp_cents = ?3, expected_cents = ?4, max_cents = ?8, notes = ?5, urls = ?6, updated_at = ?7 WHERE id = ?1`,
+  // One batch, so the item and its tags change together or not at all.
+  const [result] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE wishlist_items SET name = ?2, msrp_cents = ?3, expected_cents = ?4, max_cents = ?8, notes = ?5, urls = ?6, updated_at = ?7 WHERE id = ?1`,
+    ).bind(id, i.name, i.msrpCents, i.expectedCents, i.notes, JSON.stringify(i.urls), Date.now(), i.maxCents),
+    env.DB.prepare('DELETE FROM wishlist_item_tags WHERE item_id = ?').bind(id),
+    ...tagStatements(env, id, i.tagIds),
+  ])
+  return result.meta.changes > 0 ? json({ ok: true }) : gone()
+}
+
+/** Puts the tags on an item. A tag that doesn't exist (say, deleted a moment ago) is skipped, and so is an item that doesn't exist. */
+function tagStatements(env: Env, itemId: string, tagIds: string[]): D1PreparedStatement[] {
+  return tagIds.map((tagId) =>
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO wishlist_item_tags (item_id, tag_id)
+       SELECT ?1, id FROM wishlist_tags WHERE id = ?2 AND EXISTS (SELECT 1 FROM wishlist_items WHERE id = ?1)`,
+    ).bind(itemId, tagId),
   )
-    .bind(id, i.name, i.msrpCents, i.expectedCents, i.notes, JSON.stringify(i.urls), Date.now(), i.maxCents)
-    .run()
+}
+
+// ---------- Trent: tags ----------
+
+async function createTag(request: Request, env: Env): Promise<Response> {
+  const parsed = parseTagName(await readJson(request))
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM wishlist_tags').first<{ n: number }>()
+  if ((count?.n ?? 0) >= LIMITS.tags) return json({ ok: false, error: `That’s the most tags there can be (${LIMITS.tags}).` }, 409)
+  const id = crypto.randomUUID()
+  try {
+    await env.DB.prepare('INSERT INTO wishlist_tags (id, name, created_at) VALUES (?1, ?2, ?3)').bind(id, parsed.value, Date.now()).run()
+  } catch (err) {
+    if (String(err).includes('UNIQUE')) return json({ ok: false, error: 'There is already a tag with that name.' }, 409)
+    throw err
+  }
+  return json({ ok: true, id }, 201)
+}
+
+async function renameTag(request: Request, env: Env, id: string): Promise<Response> {
+  const parsed = parseTagName(await readJson(request))
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
+  try {
+    const result = await env.DB.prepare('UPDATE wishlist_tags SET name = ?2 WHERE id = ?1').bind(id, parsed.value).run()
+    return result.meta.changes > 0 ? json({ ok: true }) : gone()
+  } catch (err) {
+    if (String(err).includes('UNIQUE')) return json({ ok: false, error: 'There is already a tag with that name.' }, 409)
+    throw err
+  }
+}
+
+async function deleteTag(env: Env, id: string): Promise<Response> {
+  const [, result] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM wishlist_item_tags WHERE tag_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM wishlist_tags WHERE id = ?').bind(id),
+  ])
   return result.meta.changes > 0 ? json({ ok: true }) : gone()
 }
 

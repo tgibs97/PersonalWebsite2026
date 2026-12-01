@@ -13,12 +13,19 @@ export const LIMITS = {
   url: 2048,
   label: 60,
   images: 8,
+  /** How many tags can exist, how long a tag's name can be, and how many one item can have. */
+  tags: 50,
+  tagName: 30,
+  itemTags: 12,
   imageBytes: 4 * 1024 * 1024,
   claimName: 40,
   /** $1,000,000. Prices are whole cents. */
   cents: 100_000_000,
   jsonBytes: 64 * 1024,
 } as const
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value)
 
 export interface WishUrl {
   url: string
@@ -33,6 +40,8 @@ export interface ItemInput {
   maxCents: number | null
   notes: string
   urls: WishUrl[]
+  /** The tags on the item. Ones that don't exist are ignored when it is saved. */
+  tagIds: string[]
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -100,7 +109,18 @@ export function parseItem(body: unknown): Parsed<ItemInput> {
     urls.push({ url, label })
   }
 
-  return { ok: true, value: { name, msrpCents, expectedCents, maxCents, notes, urls } }
+  const rawTags = b.tagIds ?? []
+  if (!Array.isArray(rawTags) || rawTags.length > LIMITS.itemTags || !rawTags.every(isUuid) || new Set(rawTags).size !== rawTags.length) {
+    return fail(`Up to ${LIMITS.itemTags} tags on an item.`)
+  }
+
+  return { ok: true, value: { name, msrpCents, expectedCents, maxCents, notes, urls, tagIds: rawTags } }
+}
+
+/** The name of a tag: some text, not too long. */
+export function parseTagName(body: unknown): Parsed<string> {
+  const name = cleanText((body as Record<string, unknown> | null)?.name, LIMITS.tagName)
+  return name ? { ok: true, value: name } : fail(`Give the tag a name (up to ${LIMITS.tagName} characters).`)
 }
 
 /** The name a family member types when they claim an item. */

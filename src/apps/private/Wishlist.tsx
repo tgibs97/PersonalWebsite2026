@@ -22,6 +22,11 @@ interface Claim {
   at: number
 }
 
+interface WishTag {
+  id: string
+  name: string
+}
+
 interface WishItem {
   id: string
   name: string
@@ -32,6 +37,8 @@ interface WishItem {
   notes: string
   urls: WishUrl[]
   images: string[]
+  /** The ids of the tags on it. */
+  tagIds: string[]
   /** Present only for people who may see purchases. null = not bought. */
   claim?: Claim | null
 }
@@ -39,12 +46,16 @@ interface WishItem {
 interface Loaded {
   admin: boolean
   revealed: boolean
+  /** Every tag, A to Z. */
+  tags: WishTag[]
   items: WishItem[]
 }
 
 type Called = { ok: boolean; status: number; data: Record<string, unknown> }
 
 const MAX_PICTURES = 8
+/** The most tags one item can have (the Worker enforces it too). */
+const MAX_ITEM_TAGS = 12
 const PICTURE_EDGE = 1600
 
 async function call(method: string, path: string, body?: unknown): Promise<Called> {
@@ -151,14 +162,15 @@ export function Wishlist() {
 
 function FamilyView({ data, reload }: { data: Loaded; reload: () => Promise<void> }) {
   const [hideTaken, setHideTaken] = useState(false)
+  const [tagFilter, setTagFilter] = useState<string | null>(null)
   const [viewing, setViewing] = useState<{ images: string[]; index: number } | null>(null)
-  const shown = hideTaken ? data.items.filter((i) => !i.claim) : data.items
+  // Only tags that some item has: one nothing carries would just show an empty list.
+  const usedTags = data.tags.filter((t) => data.items.some((i) => i.tagIds.includes(t.id)))
+  const activeTag = tagFilter && usedTags.some((t) => t.id === tagFilter) ? tagFilter : null
+  const shown = data.items.filter((i) => (!hideTaken || !i.claim) && (!activeTag || i.tagIds.includes(activeTag)))
 
   return (
     <>
-      {data.revealed && (
-        <p className="wl-banner warn">Heads up: Trent has chosen to see who bought what, so he can see your name on anything you mark.</p>
-      )}
       <div className="wl-bar">
         <span className="wl-grow">
           {data.items.filter((i) => !i.claim).length} of {data.items.length} still available
@@ -168,16 +180,33 @@ function FamilyView({ data, reload }: { data: Loaded; reload: () => Promise<void
           Hide what's taken
         </label>
       </div>
+      {usedTags.length > 0 && (
+        <div className="wl-filter" role="group" aria-label="Show one kind of thing">
+          <span className="wl-filter-label">Show:</span>
+          <button className="wl-filter-btn" aria-pressed={activeTag === null} onClick={() => setTagFilter(null)}>
+            All
+          </button>
+          {usedTags.map((t) => (
+            <button key={t.id} className="wl-filter-btn" aria-pressed={activeTag === t.id} onClick={() => setTagFilter(t.id)}>
+              {t.name}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="wl-cards">
-        {!data.revealed && (
-          <p className="wl-intro">
-            Found something? Press <b>I bought this</b> so nobody doubles up. Trent isn't told, and can't see it.
-          </p>
-        )}
+        <p className="wl-intro">
+          Bought something? Press <b>I bought this</b> so nobody doubles up.
+        </p>
         {data.items.length === 0 && <p className="wl-note">Nothing on the list yet.</p>}
-        {data.items.length > 0 && shown.length === 0 && <p className="wl-note">Everything's been taken!</p>}
+        {data.items.length > 0 && shown.length === 0 && <p className="wl-note">{activeTag ? 'Everything in this group has been taken!' : "Everything's been taken!"}</p>}
         {shown.map((item) => (
-          <ItemCard key={item.id} item={item} reload={reload} onPictures={(index) => setViewing({ images: item.images, index })} />
+          <ItemCard
+            key={item.id}
+            item={item}
+            tagNames={data.tags.filter((t) => item.tagIds.includes(t.id)).map((t) => t.name)}
+            reload={reload}
+            onPictures={(index) => setViewing({ images: item.images, index })}
+          />
         ))}
       </div>
       {viewing && <Gallery images={viewing.images} index={viewing.index} onIndex={(index) => setViewing({ ...viewing, index })} onClose={() => setViewing(null)} />}
@@ -185,7 +214,7 @@ function FamilyView({ data, reload }: { data: Loaded; reload: () => Promise<void
   )
 }
 
-function ItemCard({ item, reload, onPictures }: { item: WishItem; reload: () => Promise<void>; onPictures: (index: number) => void }) {
+function ItemCard({ item, tagNames, reload, onPictures }: { item: WishItem; tagNames: string[]; reload: () => Promise<void>; onPictures: (index: number) => void }) {
   const prices = [item.msrpCents !== null && `MSRP ${money(item.msrpCents)}`, item.expectedCents !== null && `Expect to pay about ${money(item.expectedCents)}`].filter(Boolean)
   return (
     <div className={`wl-card${item.claim ? ' taken' : ''}`}>
@@ -201,6 +230,15 @@ function ItemCard({ item, reload, onPictures }: { item: WishItem; reload: () => 
       )}
       <div className="wl-info">
         <span className="wl-name">{item.name}</span>
+        {tagNames.length > 0 && (
+          <span className="wl-chips">
+            {tagNames.map((n) => (
+              <span className="wl-chip" key={n}>
+                {n}
+              </span>
+            ))}
+          </span>
+        )}
         {prices.length > 0 && <span className="wl-price">{prices.join(' · ')}</span>}
         {item.maxCents !== null && <span className="wl-cap">Please don’t pay over {money(item.maxCents)}</span>}
         {item.urls.length > 0 && (
@@ -362,6 +400,7 @@ function Manager({ data, reload }: { data: Loaded; reload: () => Promise<void> }
   const [selected, setSelected] = useState<Selection>(data.items[0]?.id ?? null)
   const [pending, setPending] = useState<Selection | undefined>(undefined)
   const [askReveal, setAskReveal] = useState(false)
+  const [tagsOpen, setTagsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const dirty = useRef(false)
   const listRef = useRef<HTMLDivElement>(null)
@@ -485,11 +524,14 @@ function Manager({ data, reload }: { data: Loaded; reload: () => Promise<void> }
         <button className="xp-button wl-small" onClick={() => choose('new')}>
           + New item
         </button>
+        <button className="xp-button wl-small" onClick={() => setTagsOpen(true)}>
+          Tags…
+        </button>
         <span className="wl-grow" />
         {busy && <Spinner label="Working…" />}
         {askReveal ? (
           <span className="wl-confirm">
-            <span>Show who bought what? That spoils the surprises, and Family & Friends will see that you can.</span>
+            <span>Show who bought what? That spoils the surprises.</span>
             <button className="xp-button wl-small" onClick={() => void setRevealed(true)} disabled={busy}>
               Reveal
             </button>
@@ -553,6 +595,7 @@ function Manager({ data, reload }: { data: Loaded; reload: () => Promise<void> }
                 <small>
                   {item.expectedCents !== null ? money(item.expectedCents) : item.msrpCents !== null ? money(item.msrpCents) : 'no price'}
                   {data.revealed && item.claim ? ` · bought by ${item.claim.name}` : ''}
+                  {item.tagIds.length > 0 ? ` · ${data.tags.filter((t) => item.tagIds.includes(t.id)).map((t) => t.name).join(', ')}` : ''}
                 </small>
               </button>
               <span className="wl-arrows">
@@ -576,6 +619,8 @@ function Manager({ data, reload }: { data: Loaded; reload: () => Promise<void> }
             key={effective}
             item={current}
             revealed={data.revealed}
+            tags={data.tags}
+            onManageTags={() => setTagsOpen(true)}
             onDirtyChange={(isDirty) => {
               dirty.current = isDirty
               // The "unsaved changes" warning is only about edits that still aren't saved.
@@ -593,7 +638,121 @@ function Manager({ data, reload }: { data: Loaded; reload: () => Promise<void> }
           />
         )}
       </div>
+      {tagsOpen && <TagManager tags={data.tags} items={data.items} reload={reload} onClose={() => setTagsOpen(false)} />}
     </>
+  )
+}
+
+// ---------- Trent: the list of tags ----------
+
+/** Make, rename and delete tags. (Putting them on an item is in the item's editor.) */
+function TagManager({ tags, items, reload, onClose }: { tags: WishTag[]; items: WishItem[]; reload: () => Promise<void>; onClose: () => void }) {
+  const [name, setName] = useState('')
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [deleting, setDeleting] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const countOf = (id: string) => items.filter((i) => i.tagIds.includes(id)).length
+  const itemsText = (n: number) => `${n} item${n === 1 ? '' : 's'}`
+
+  /** Does one change, then shows the result (or what went wrong). */
+  async function run(task: () => Promise<Called>, fallback: string, done: () => void) {
+    setBusy(true)
+    setMessage('')
+    const r = await task()
+    if (r.ok) {
+      done()
+      await reload()
+    } else {
+      setMessage(errorOf(r, fallback))
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div
+      className="wl-viewer"
+      role="dialog"
+      aria-label="Tags"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose()
+      }}
+    >
+      <div className="wl-tagman-body">
+        <form
+          className="wl-tagman-add"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (name.trim()) void run(() => call('POST', '/tags', { name: name.trim() }), 'That did not add. Try again.', () => setName(''))
+          }}
+        >
+          <input type="text" value={name} maxLength={30} placeholder="New tag, like Games" aria-label="New tag" onChange={(e) => setName(e.target.value)} autoFocus />
+          <button className="xp-button wl-small" type="submit" disabled={busy || !name.trim()}>
+            Add tag
+          </button>
+        </form>
+
+        {tags.length === 0 && <p className="wl-note">No tags yet. Add one above, then tick it on any item.</p>}
+        <ul className="wl-taglist">
+          {tags.map((t) => (
+            <li key={t.id}>
+              {renaming?.id === t.id ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const next = renaming.name.trim()
+                    if (!next || next === t.name) return setRenaming(null)
+                    void run(() => call('PUT', `/tags/${t.id}`, { name: next }), 'That did not rename. Try again.', () => setRenaming(null))
+                  }}
+                >
+                  <input type="text" value={renaming.name} maxLength={30} aria-label={`New name for ${t.name}`} onChange={(e) => setRenaming({ id: t.id, name: e.target.value })} autoFocus />
+                  <button className="xp-button wl-small" type="submit" disabled={busy}>
+                    Save
+                  </button>
+                  <button className="xp-button wl-small" type="button" onClick={() => setRenaming(null)}>
+                    Cancel
+                  </button>
+                </form>
+              ) : deleting === t.id ? (
+                <>
+                  <span className="wl-grow">
+                    Delete “{t.name}”? It comes off {itemsText(countOf(t.id))}.
+                  </span>
+                  <button
+                    className="xp-button wl-small"
+                    onClick={() => void run(() => call('DELETE', `/tags/${t.id}`), 'That did not delete. Try again.', () => setDeleting(null))}
+                    disabled={busy}
+                  >
+                    Delete
+                  </button>
+                  <button className="xp-button wl-small" onClick={() => setDeleting(null)}>
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="wl-tagname">{t.name}</span>
+                  <small>{itemsText(countOf(t.id))}</small>
+                  <button className="xp-button wl-small" onClick={() => setRenaming({ id: t.id, name: t.name })} disabled={busy} aria-label={`Rename ${t.name}`}>
+                    Rename
+                  </button>
+                  <button className="xp-button wl-small" onClick={() => setDeleting(t.id)} disabled={busy} aria-label={`Delete ${t.name}`}>
+                    Delete…
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+        {busy ? <Spinner label="Working…" /> : message && <p className="wl-error">{message}</p>}
+      </div>
+      <div className="wl-viewer-bar">
+        <span className="wl-grow">{tags.length === 1 ? '1 tag' : `${tags.length} tags`}</span>
+        <button className="xp-button wl-small" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -604,6 +763,8 @@ interface Draft {
   max: string
   notes: string
   urls: WishUrl[]
+  /** Sorted, so two drafts with the same tags compare equal. */
+  tagIds: string[]
 }
 
 const draftOf = (item: WishItem | null): Draft => ({
@@ -613,11 +774,14 @@ const draftOf = (item: WishItem | null): Draft => ({
   max: dollarsText(item?.maxCents ?? null),
   notes: item?.notes ?? '',
   urls: item?.urls.map((u) => ({ ...u })) ?? [],
+  tagIds: [...(item?.tagIds ?? [])].sort(),
 })
 
 function Editor({
   item,
   revealed,
+  tags,
+  onManageTags,
   onDirtyChange,
   onSaved,
   onDeleted,
@@ -625,6 +789,8 @@ function Editor({
 }: {
   item: WishItem | null
   revealed: boolean
+  tags: WishTag[]
+  onManageTags: () => void
   onDirtyChange: (dirty: boolean) => void
   onSaved: (id: string) => Promise<void>
   onDeleted: () => Promise<void>
@@ -636,7 +802,10 @@ function Editor({
   const [askDelete, setAskDelete] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(item))
+  // A tag deleted in the Tags window while this is open is quietly dropped from the draft.
+  const knownTags = new Set(tags.map((t) => t.id))
+  const tagIds = draft.tagIds.filter((id) => knownTags.has(id))
+  const dirty = JSON.stringify({ ...draft, tagIds }) !== JSON.stringify(draftOf(item))
   // Tell the manager whether there is anything unsaved (it keeps the latest callback, so this only fires on a change).
   const report = useRef(onDirtyChange)
   report.current = onDirtyChange
@@ -649,6 +818,7 @@ function Editor({
     setDraft((d) => ({ ...d, ...patch }))
     setMessage((m) => (m.endsWith('…') ? m : '')) // an old complaint goes away once you start fixing it
   }
+  const toggleTag = (id: string) => set({ tagIds: (tagIds.includes(id) ? tagIds.filter((x) => x !== id) : [...tagIds, id]).sort() })
   const setUrl = (i: number, patch: Partial<WishUrl>) => set({ urls: draft.urls.map((u, at) => (at === i ? { ...u, ...patch } : u)) })
 
   async function save() {
@@ -660,7 +830,7 @@ function Editor({
     const urls = draft.urls.filter((u) => u.url.trim() !== '').map((u) => ({ url: u.url.trim(), label: u.label.trim() }))
     setBusy(true)
     setMessage('')
-    const body = { name: draft.name.trim(), msrpCents, expectedCents, maxCents, notes: draft.notes.trim(), urls }
+    const body = { name: draft.name.trim(), msrpCents, expectedCents, maxCents, notes: draft.notes.trim(), urls, tagIds }
     const r = item ? await call('PUT', `/items/${item.id}`, body) : await call('POST', '/items', body)
     setBusy(false)
     if (!r.ok) return setMessage(errorOf(r, 'That did not save. Try again.'))
@@ -752,6 +922,28 @@ function Editor({
         <span>Notes</span>
         <textarea value={draft.notes} maxLength={2000} onChange={(e) => set({ notes: e.target.value })} placeholder="Size, colour, model number…" />
       </label>
+
+      <div className="wl-section">
+        <span>Tags</span>
+        {tags.length > 0 ? (
+          <div className="wl-checklist" role="group" aria-label="Tags">
+            {tags.map((t) => {
+              const on = tagIds.includes(t.id)
+              return (
+                <label key={t.id} className="wl-check">
+                  <input type="checkbox" className="xp-check" checked={on} disabled={!on && tagIds.length >= MAX_ITEM_TAGS} onChange={() => toggleTag(t.id)} />
+                  <span>{t.name}</span>
+                </label>
+              )
+            })}
+          </div>
+        ) : (
+          <small>No tags yet.</small>
+        )}
+        <button className="xp-button wl-small" type="button" onClick={onManageTags}>
+          Manage tags…
+        </button>
+      </div>
 
       <div className="wl-section">
         <span>Pictures</span>

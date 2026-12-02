@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Spinner } from '../os/Spinner'
 import { useCurrentUser } from '../os/session'
 import { useWindows } from '../os/windows'
-import { Case, caseOf, coverUrl, type Fit, type Kind } from './shelf/cases'
+import { Case, coverUrl, depthRatio, isCriterion, modelFor, type Fit, type Kind } from './shelf/cases'
 import '../styles/shelf.css'
 
 /*
@@ -27,6 +27,11 @@ interface Item {
   fit: Fit
   posX: number
   posY: number
+  zoom: number
+  /** A box set: drawn as a thick box, with the titles inside it listed. */
+  boxset: boolean
+  contents: string[]
+  sideColor: string
   /** When it was added, in ms. */
   added: number
 }
@@ -45,8 +50,47 @@ const sortKey = (title: string) => title.toLowerCase().replace(/^(the|a|an)\s+/,
 const genresOf = (item: Item) => item.genre.split(',').map((g) => g.trim()).filter(Boolean)
 
 const matches = (item: Item, words: string[]) => {
-  const haystack = [item.title, item.platform, item.edition, item.genre, item.notes, item.year ?? '', item.kind === 'game' ? 'game video game' : 'film movie tv show series season'].join(' ').toLowerCase()
+  const haystack = [
+    item.title,
+    item.platform,
+    item.edition,
+    item.genre,
+    item.notes,
+    item.year ?? '',
+    item.kind === 'game' ? 'game video game' : 'film movie tv show series season',
+    // A box set is found by anything inside it.
+    ...item.contents,
+    item.boxset ? 'box set collection' : '',
+  ]
+    .join(' ')
+    .toLowerCase()
   return words.every((w) => haystack.includes(w))
+}
+
+/** "box set of 5", or nothing for an ordinary item. */
+const setLabel = (item: Item) => (!item.boxset ? '' : item.contents.length > 1 ? `box set of ${item.contents.length}` : 'box set')
+
+const modelOf = (item: Item) => modelFor(item.platform, item.edition, item.boxset)
+
+/** How wide an item stands, for fitting a row: a box set has its side as well. */
+const widthOf = (item: Item, height: number) => Math.round(height * modelOf(item).ratio) + (item.boxset ? Math.round(height * depthRatio(item.contents.length)) : 0)
+
+/** An item in its case or box, the same on the shelf and in the close-up. */
+function ItemCase({ item, height }: { item: Item; height?: number }) {
+  return (
+    <Case
+      model={modelOf(item)}
+      title={item.title}
+      cover={item.cover ? coverUrl(item.cover) : null}
+      band={item.art === 'poster'}
+      fit={item.fit}
+      pos={{ x: item.posX, y: item.posY }}
+      zoom={item.zoom}
+      box={item.boxset ? { count: item.contents.length, color: item.sideColor, title: item.title, criterion: isCriterion(item.edition) } : undefined}
+      year={item.year}
+      height={height}
+    />
+  )
 }
 
 export function Shelf() {
@@ -123,7 +167,7 @@ export function Shelf() {
     let row: Item[] = []
     let used = 0
     for (const item of shown) {
-      const w = Math.round(height * caseOf(item.platform, item.edition).ratio)
+      const w = widthOf(item, height)
       if (row.length > 0 && used + GAP + w > room) {
         packed.push(row)
         row = []
@@ -228,10 +272,10 @@ export function Shelf() {
                           key={item.id}
                           className="sh-item"
                           onClick={() => setOpen(item)}
-                          title={[item.title, item.platform].filter(Boolean).join(' · ')}
-                          aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : ''].filter(Boolean).join(', ')}
+                          title={[item.title, item.platform, setLabel(item)].filter(Boolean).join(' · ')}
+                          aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : '', setLabel(item)].filter(Boolean).join(', ')}
                         >
-                          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} fit={item.fit} pos={{ x: item.posX, y: item.posY }} />
+                          <ItemCase item={item} />
                         </button>
                       ))}
                     </div>
@@ -268,6 +312,7 @@ function Details({ item, onClose }: { item: Item; onClose: () => void }) {
     ['Type', item.kind === 'game' ? 'Video game' : 'Film'],
     [item.kind === 'game' ? 'Platform' : 'Format', item.platform],
     ['Edition', item.edition],
+    ['Box set', item.boxset ? (item.contents.length === 1 ? '1 title' : item.contents.length > 1 ? `${item.contents.length} titles` : 'Yes') : ''],
     ['Year', item.year === null ? '' : String(item.year)],
     ['Genre', item.genre],
   ]
@@ -294,7 +339,7 @@ function Details({ item, onClose }: { item: Item; onClose: () => void }) {
           </div>
         </div>
         <div className="sh-props-body">
-          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} fit={item.fit} pos={{ x: item.posX, y: item.posY }} height={230} />
+          <ItemCase item={item} height={230} />
           <div className="sh-facts">
             <h2>{item.title}</h2>
             <dl>
@@ -307,6 +352,16 @@ function Details({ item, onClose }: { item: Item; onClose: () => void }) {
                   </div>
                 ))}
             </dl>
+            {item.boxset && item.contents.length > 0 && (
+              <div className="sh-set">
+                <b>In this set</b>
+                <ol>
+                  {item.contents.map((name, i) => (
+                    <li key={i}>{name}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
             {item.notes && <p className="sh-notes">{item.notes}</p>}
             <button className="xp-button sh-small sh-close" onClick={onClose}>
               Close

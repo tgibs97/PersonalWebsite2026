@@ -229,6 +229,48 @@
   gap: 5px;
 }
 
+.sm-boxset {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sm-side-color {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sm-side-color > span {
+  font-weight: 700;
+  color: #333;
+}
+
+.sm-side-color input {
+  width: 46px;
+  height: 22px;
+  padding: 0 1px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+}
+
+.sm-zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #f3e9dc;
+}
+
+.sm-zoom input {
+  width: 130px;
+}
+
+.sm-zoom-value {
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+}
+
 .sm-fit {
   display: flex;
   flex-wrap: wrap;

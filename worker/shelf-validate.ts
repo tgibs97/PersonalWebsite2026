@@ -15,6 +15,9 @@ export const LIMITS = {
   query: 80,
   coverBytes: 4 * 1024 * 1024,
   jsonBytes: 16 * 1024,
+  /** How many titles a box set can list, and how far a picture can be zoomed (percent). */
+  contents: 50,
+  zoom: { min: 100, max: 300 },
   year: { min: 1888, max: 2100 },
 } as const
 
@@ -58,6 +61,14 @@ export interface ShelfInput {
   /** Where a cropped picture is held, as a percentage across and down (0 = left / top edge). undefined = keep (or the default). */
   posX: number | undefined
   posY: number | undefined
+  /** A box set is drawn as a thick box with a side showing. undefined = keep. */
+  boxset: boolean | undefined
+  /** What is inside a box set. undefined = keep. */
+  contents: string[] | undefined
+  /** The colour of a box set's side, as #rrggbb, or '' to choose one from the format. undefined = keep. */
+  sideColor: string | undefined
+  /** How far the picture is zoomed in, percent. undefined = keep (or not at all, for a new picture). */
+  zoom: number | undefined
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -103,7 +114,28 @@ export function parseShelfItem(body: unknown): Parsed<ShelfInput> {
   const posY = percent(b.posY)
   if (posX === null || posY === null) return fail('The picture\u2019s position is a whole number from 0 to 100.')
 
-  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art, fit: b.fit, posX, posY } }
+  if (b.boxset !== undefined && typeof b.boxset !== 'boolean') return fail('A box set is either yes or no.')
+
+  let contents: string[] | undefined
+  if (b.contents !== undefined) {
+    if (!Array.isArray(b.contents) || b.contents.length > LIMITS.contents) return fail(`A set can list up to ${LIMITS.contents} titles.`)
+    contents = []
+    for (const entry of b.contents) {
+      const name = cleanText(entry, LIMITS.title)
+      if (!name) return fail(`Each title in a set needs some words, up to ${LIMITS.title} characters.`)
+      contents.push(name)
+    }
+  }
+
+  if (b.sideColor !== undefined && (typeof b.sideColor !== 'string' || !/^(#[0-9a-f]{6})?$/i.test(b.sideColor))) return fail('The side colour looks like #aa3322, or is left empty.')
+  const sideColor = typeof b.sideColor === 'string' ? b.sideColor.toLowerCase() : undefined
+
+  const zoom = b.zoom
+  if (zoom !== undefined && (typeof zoom !== 'number' || !Number.isInteger(zoom) || zoom < LIMITS.zoom.min || zoom > LIMITS.zoom.max)) {
+    return fail(`Zoom is a whole number from ${LIMITS.zoom.min} to ${LIMITS.zoom.max}.`)
+  }
+
+  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art, fit: b.fit, posX, posY, boxset: b.boxset, contents, sideColor, zoom } }
 }
 
 /** What a search for box art may ask for: a short piece of text. */

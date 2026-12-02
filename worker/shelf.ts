@@ -1,5 +1,5 @@
 import { json, readJson, readLimited } from './http'
-import { fetchCover, filmPosters, searchFilms, searchGames, SourceError } from './shelf-sources'
+import { fetchCover, filmCollection, filmPosters, searchFilms, searchGames, SourceError } from './shelf-sources'
 import { cleanQuery, isKind, LIMITS, parseShelfItem, type CoverSource } from './shelf-validate'
 import { isAdmin, type UserId } from './users'
 import { isUuid, sniffImage } from './wishlist-validate'
@@ -20,7 +20,8 @@ import { isUuid, sniffImage } from './wishlist-validate'
  *     DELETE /items/<id>                  remove one, and its picture
  *     POST   /items/<id>/cover            put the raw picture file on it (the person's own picture)
  *     GET    /lookup?kind=film|game&q=    search TMDB (films) or IGDB (games) for box art
- *     GET    /lookup/posters?id=          the posters TMDB has for one film
+ *     GET    /lookup/posters?id=          the posters TMDB has for one film, show, season or collection
+ *     GET    /lookup/collection?id=       what is in one TMDB collection (for a box set)
  *
  * "cover" is never a web address: it names a picture on TMDB or IGDB ({ source, ref }), and the Worker builds the
  * address itself (see shelf-sources.ts), downloads the picture and keeps its own copy in R2.
@@ -51,7 +52,21 @@ interface Row {
   fit: string
   pos_x: number
   pos_y: number
+  boxset: number
+  contents: string
+  side_color: string
+  zoom: number
   created_at: number
+}
+
+/** The stored list of what is in a box set. */
+function titlesOf(stored: string): string[] {
+  try {
+    const list: unknown = JSON.parse(stored)
+    return Array.isArray(list) ? list.filter((t): t is string => typeof t === 'string') : []
+  } catch {
+    return []
+  }
 }
 
 const toItem = (r: Row) => ({
@@ -68,6 +83,10 @@ const toItem = (r: Row) => ({
   fit: r.fit,
   posX: r.pos_x,
   posY: r.pos_y,
+  boxset: r.boxset === 1,
+  contents: titlesOf(r.contents),
+  sideColor: r.side_color,
+  zoom: r.zoom,
   added: r.created_at,
 })
 
@@ -114,6 +133,7 @@ async function route(request: Request, env: Env, user: UserId): Promise<Response
     if (a === 'items' && isUuid(id) && b === 'cover' && parts.length === 3 && method === 'POST') return await uploadCover(request, env, id)
     if (a === 'lookup' && id === undefined && method === 'GET') return await lookup(env, url)
     if (a === 'lookup' && id === 'posters' && parts.length === 2 && method === 'GET') return await posters(env, url)
+    if (a === 'lookup' && id === 'collection' && parts.length === 2 && method === 'GET') return await collection(env, url)
     return gone()
   } catch (err) {
     if (err instanceof SourceError) return json({ ok: false, error: err.message }, err.status)
@@ -168,10 +188,10 @@ async function createItem(request: Request, env: Env): Promise<Response> {
   const now = Date.now()
   try {
     await env.DB.prepare(
-      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, fit, pos_x, pos_y, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?10, ?10)`,
+      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?10, ?10)`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art, i.fit ?? 'cover', i.posX ?? 50, i.posY ?? 0)
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art, i.fit ?? 'cover', i.posX ?? 50, i.posY ?? 0, i.boxset ? 1 : 0, JSON.stringify(i.contents ?? []), i.sideColor ?? '', i.zoom ?? 100)
       .run()
   } catch (err) {
     await dropCover(env, cover)
@@ -183,9 +203,9 @@ async function createItem(request: Request, env: Env): Promise<Response> {
 async function updateItem(request: Request, env: Env, id: string): Promise<Response> {
   const parsed = parseShelfItem(await readJson(request, LIMITS.jsonBytes))
   if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
-  const existing = await env.DB.prepare('SELECT cover, art, fit, pos_x, pos_y FROM shelf_items WHERE id = ?')
+  const existing = await env.DB.prepare('SELECT cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom FROM shelf_items WHERE id = ?')
     .bind(id)
-    .first<{ cover: string | null; art: string; fit: string; pos_x: number; pos_y: number }>()
+    .first<{ cover: string | null; art: string; fit: string; pos_x: number; pos_y: number; boxset: number; contents: string; side_color: string; zoom: number }>()
   if (!existing) return gone()
 
   const i = parsed.value
@@ -198,18 +218,22 @@ async function updateItem(request: Request, env: Env, id: string): Promise<Respo
   const fit = i.fit ?? (fresh ? 'cover' : existing.fit)
   const posX = i.posX ?? (fresh ? 50 : existing.pos_x)
   const posY = i.posY ?? (fresh ? 0 : existing.pos_y)
+  const zoom = i.zoom ?? (fresh ? 100 : existing.zoom)
+  const boxset = i.boxset === undefined ? existing.boxset : i.boxset ? 1 : 0
+  const contents = i.contents === undefined ? existing.contents : JSON.stringify(i.contents)
+  const sideColor = i.sideColor ?? existing.side_color
   try {
     await env.DB.prepare(
-      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, fit = ?12, pos_x = ?13, pos_y = ?14, updated_at = ?10 WHERE id = ?1`,
+      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, fit = ?12, pos_x = ?13, pos_y = ?14, boxset = ?15, contents = ?16, side_color = ?17, zoom = ?18, updated_at = ?10 WHERE id = ?1`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art, fit, posX, posY)
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art, fit, posX, posY, boxset, contents, sideColor, zoom)
       .run()
   } catch (err) {
     if (cover !== existing.cover) await dropCover(env, cover)
     throw err
   }
   if (cover !== existing.cover) await dropCover(env, existing.cover)
-  return json({ ok: true, cover, art, fit, posX, posY })
+  return json({ ok: true, cover, art, fit, posX, posY, zoom, boxset: boxset === 1, contents: titlesOf(contents), sideColor })
 }
 
 async function deleteItem(env: Env, id: string): Promise<Response> {
@@ -250,8 +274,12 @@ async function lookup(env: Env, url: URL): Promise<Response> {
   const kind = url.searchParams.get('kind')
   const query = cleanQuery(url.searchParams.get('q'))
   if (!isKind(kind) || !query) return json({ ok: false, error: 'Type a title to look for.' }, 400)
-  const results = kind === 'film' ? await searchFilms(env, query) : await searchGames(env, query)
+  const results = kind === 'film' ? await searchFilms(env, query, url.searchParams.get('set') === '1') : await searchGames(env, query)
   return json({ ok: true, results })
+}
+
+async function collection(env: Env, url: URL): Promise<Response> {
+  return json({ ok: true, collection: await filmCollection(env, url.searchParams.get('id') ?? '') })
 }
 
 async function posters(env: Env, url: URL): Promise<Response> {

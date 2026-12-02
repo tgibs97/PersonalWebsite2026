@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { shrinkPicture } from '../../os/shrinkPicture'
 import { Spinner } from '../../os/Spinner'
-import { Case, caseOf, coverUrl, EDITIONS, platformsFor, type Fit, type Kind } from '../shelf/cases'
+import { Case, coverUrl, editionsFor, isCriterion, modelFor, platformsFor, sideColorFor, type Fit, type Kind } from '../shelf/cases'
 import css from '../../styles/shelf-manager.css?inline'
 
 /*
@@ -24,7 +24,22 @@ interface Item {
   fit: Fit
   posX: number
   posY: number
+  zoom: number
+  boxset: boolean
+  contents: string[]
+  sideColor: string
 }
+
+/** What is inside one TMDB collection, for filling in a box set. */
+interface CollectionDetail {
+  title: string
+  year: number | null
+  genre: string
+  contents: string[]
+}
+
+const MAX_CONTENTS = 50
+const titlesIn = (text: string) => text.split('\n').map((t) => t.trim()).filter(Boolean)
 
 /** Whether the picture is the case's whole front (strip and all) or just artwork. */
 type Art = 'box' | 'poster'
@@ -214,12 +229,18 @@ interface Draft {
   fit: Fit
   posX: number
   posY: number
+  zoom: number
+  boxset: boolean
+  /** One title per line, as typed. */
+  contents: string
+  /** '' = the usual colour for the format. */
+  sideColor: string
 }
 
 const draftOf = (item: Item | null, preset: Preset): Draft =>
   item
-    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art, fit: item.fit, posX: item.posX, posY: item.posY }
-    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box', fit: 'cover', posX: 50, posY: 0 }
+    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art, fit: item.fit, posX: item.posX, posY: item.posY, zoom: item.zoom, boxset: item.boxset, contents: item.contents.join('\n'), sideColor: item.sideColor }
+    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box', fit: 'cover', posX: 50, posY: 0, zoom: 100, boxset: false, contents: '', sideColor: '' }
 
 function Editor({
   item,
@@ -267,18 +288,25 @@ function Editor({
   /** Changing between game and film swaps the list of platforms or formats, so a choice that no longer fits is cleared. */
   function setKind(kind: Kind) {
     if (kind === draft.kind) return
-    set({ kind, platform: platformsFor(kind).includes(draft.platform) ? draft.platform : platformsFor(kind)[0] })
+    set({
+      kind,
+      platform: platformsFor(kind).includes(draft.platform) ? draft.platform : platformsFor(kind)[0],
+      // An edition only the other kind has goes back to Standard.
+      edition: kind === 'game' && isCriterion(draft.edition) ? 'Standard' : draft.edition,
+    })
     setCover(null)
   }
 
   const shownCover = cover ? cover.preview : item?.cover && !dropCover ? coverUrl(item.cover) : null
-  const model = caseOf(draft.platform, draft.edition)
+  const model = modelFor(draft.platform, draft.edition, draft.boxset)
+  const titles = titlesIn(draft.contents)
 
   async function save(addAnother: boolean) {
     const title = draft.title.trim()
     const year = draft.year.trim()
     if (!title) return setMessage('Give it a title.')
     if (year !== '' && !/^\d{4}$/.test(year)) return setMessage('The year is four digits, like 1999.')
+    if (draft.boxset && titles.length > MAX_CONTENTS) return setMessage(`A set can list up to ${MAX_CONTENTS} titles.`)
     setBusy(true)
     setMessage('')
     const body = {
@@ -293,6 +321,10 @@ function Editor({
       fit: draft.fit,
       posX: draft.posX,
       posY: draft.posY,
+      zoom: draft.zoom,
+      boxset: draft.boxset,
+      contents: titles.slice(0, MAX_CONTENTS),
+      sideColor: draft.sideColor,
       ...(cover && 'source' in cover ? { cover: { source: cover.source, ref: cover.ref } } : dropCover ? { cover: null } : {}),
     }
     const r = item ? await call('PUT', `/items/${item.id}`, body) : await call('POST', '/items', body)
@@ -324,7 +356,7 @@ function Editor({
       const blob = await shrinkPicture(file, COVER_EDGE)
       setCover({ file: blob, preview: URL.createObjectURL(blob) })
       // A picture of his own is usually a photo or scan of the whole box front, and starts out filling the case.
-      setDraft((d) => ({ ...d, art: 'box', fit: 'cover', posX: 50, posY: 0 }))
+      setDraft((d) => ({ ...d, art: 'box', fit: 'cover', posX: 50, posY: 0, zoom: 100 }))
       setDropCover(false)
       setMessage('')
     } catch (err) {
@@ -343,12 +375,16 @@ function Editor({
   }
 
   /** A result was chosen (it names the item: its title, year and genre are used) or one of its other pictures was (only the picture changes). */
-  function picked(c: Candidate, pickedCover: { ref: string; thumb: string } | null, fill: boolean) {
+  function picked(c: Candidate, pickedCover: { ref: string; thumb: string } | null, fill: boolean, set?: CollectionDetail) {
     if (fill) setDraft((d) => ({ ...d, title: c.title, year: c.year === null ? d.year : String(c.year), genre: c.genre || d.genre }))
+    // A collection makes it a box set, with the films in it.
+    if (set) {
+      setDraft((d) => ({ ...d, boxset: true, title: set.title || c.title, year: set.year === null ? d.year : String(set.year), genre: set.genre || d.genre, contents: set.contents.join('\n') }))
+    }
     if (pickedCover) {
       setCover({ source: c.source, ref: pickedCover.ref, preview: pickedCover.thumb })
       // TMDB's pictures are posters (no strip); IGDB's are box fronts. The tick box below can correct either.
-      setDraft((d) => ({ ...d, art: c.source === 'tmdb' ? 'poster' : 'box', fit: 'cover', posX: 50, posY: 0 }))
+      setDraft((d) => ({ ...d, art: c.source === 'tmdb' ? 'poster' : 'box', fit: 'cover', posX: 50, posY: 0, zoom: 100 }))
       setDropCover(false)
     }
     setMessage('')
@@ -383,13 +419,35 @@ function Editor({
         <label className="sm-field">
           <span>Edition</span>
           <select value={draft.edition || 'Standard'} onChange={(e) => set({ edition: e.target.value })}>
-            {draft.edition && !(EDITIONS as readonly string[]).includes(draft.edition) && <option>{draft.edition}</option>}
-            {EDITIONS.map((x) => (
+            {draft.edition && !editionsFor(draft.kind).includes(draft.edition) && <option>{draft.edition}</option>}
+            {editionsFor(draft.kind).map((x) => (
               <option key={x}>{x}</option>
             ))}
           </select>
         </label>
       </div>
+
+      <label className="sm-boxset">
+        <input type="checkbox" className="xp-check" checked={draft.boxset} onChange={(e) => set({ boxset: e.target.checked })} />
+        <span>This is a box set or collection (drawn as a thick box)</span>
+      </label>
+      {draft.boxset && (
+        <>
+          <label className="sm-field">
+            <span>What’s inside, one title per line{titles.length > 0 ? ` (${titles.length})` : ''}</span>
+            <textarea value={draft.contents} onChange={(e) => set({ contents: e.target.value })} placeholder={'Spider-Man\nSpider-Man 2\nSpider-Man 3'} />
+          </label>
+          <div className="sm-side-color">
+            <span>Side colour</span>
+            <input type="color" value={sideColorFor(model, draft.sideColor)} onChange={(e) => set({ sideColor: e.target.value })} aria-label="Colour of the box’s side" />
+            {draft.sideColor && (
+              <button type="button" className="xp-button sm-small" onClick={() => set({ sideColor: '' })}>
+                Use the usual one
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       <div className="sm-two">
         <label className="sm-field">
@@ -417,6 +475,9 @@ function Editor({
             band={draft.art === 'poster'}
             fit={draft.fit}
             pos={{ x: draft.posX, y: draft.posY }}
+            zoom={draft.zoom}
+            box={draft.boxset ? { count: titles.length, color: draft.sideColor, title: draft.title || 'Untitled', criterion: isCriterion(draft.edition) } : undefined}
+            year={Number(draft.year) || null}
             onPosition={(x, y) => set({ posX: x, posY: y })}
             height={170}
           />
@@ -451,11 +512,16 @@ function Editor({
                     Squeeze or stretch to fit
                   </button>
                 </div>
-                {draft.fit === 'cover' && (
+                <label className="sm-zoom">
+                  <span>Zoom</span>
+                  <input type="range" min={100} max={300} step={5} value={draft.zoom} onChange={(e) => set({ zoom: Number(e.target.value) })} aria-label="Zoom into the picture" />
+                  <span className="sm-zoom-value">{draft.zoom}%</span>
+                </label>
+                {(draft.fit === 'cover' || draft.zoom > 100) && (
                   <small>
                     Drag the picture to move it.{' '}
-                    {(draft.posX !== 50 || draft.posY !== 0) && (
-                      <button type="button" className="sm-link" onClick={() => set({ posX: 50, posY: 0 })}>
+                    {(draft.posX !== 50 || draft.posY !== 0 || draft.zoom !== 100) && (
+                      <button type="button" className="sm-link" onClick={() => set({ posX: 50, posY: 0, zoom: 100 })}>
                         Put it back
                       </button>
                     )}
@@ -466,13 +532,13 @@ function Editor({
             {shownCover && (
               <label className="sm-check">
                 <input type="checkbox" className="xp-check" checked={draft.art === 'box'} onChange={(e) => set({ art: e.target.checked ? 'box' : 'poster' })} />
-                <span>The picture already shows the case’s top strip (the platform logo)</span>
+                <span>{isCriterion(draft.edition) ? 'The picture already has the Criterion logo and side tab' : 'The picture already shows the case’s top strip (the platform logo)'}</span>
               </label>
             )}
             <small>{cover ? 'The new picture is saved with the item.' : 'The case changes with the platform or format and the edition.'}</small>
           </div>
         </div>
-        {finding && <Finder kind={draft.kind} initial={draft.title} onPick={picked} />}
+        {finding && <Finder kind={draft.kind} initial={draft.title} boxset={draft.boxset} onPick={picked} />}
       </div>
 
       {busy ? <Spinner label={message || 'Working…'} /> : message && <p className="sm-error">{message}</p>}
@@ -509,7 +575,17 @@ function Editor({
 }
 
 /** Searches TMDB (films) or IGDB (games) for box art; picking a result also fills in the title, year and genre. */
-function Finder({ kind, initial, onPick }: { kind: Kind; initial: string; onPick: (c: Candidate, cover: { ref: string; thumb: string } | null, fill: boolean) => void }) {
+function Finder({
+  kind,
+  initial,
+  boxset,
+  onPick,
+}: {
+  kind: Kind
+  initial: string
+  boxset: boolean
+  onPick: (c: Candidate, cover: { ref: string; thumb: string } | null, fill: boolean, set?: CollectionDetail) => void
+}) {
   const [query, setQuery] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -525,7 +601,7 @@ function Finder({ kind, initial, onPick }: { kind: Kind; initial: string; onPick
     setError('')
     setChosen(null)
     setPosters(null)
-    const r = await call('GET', `/lookup?kind=${kind}&q=${encodeURIComponent(q)}`)
+    const r = await call('GET', `/lookup?kind=${kind}&q=${encodeURIComponent(q)}${boxset ? '&set=1' : ''}`)
     setBusy(false)
     if (!r.ok) return setError(errorOf(r, 'The search did not work. Try again.'))
     setResults(r.data.results as Candidate[])
@@ -544,6 +620,15 @@ function Finder({ kind, initial, onPick }: { kind: Kind; initial: string; onPick
     setPickedRef(c.cover)
     onPick(c, c.cover && c.thumb ? { ref: c.cover, thumb: c.thumb } : null, true)
     setPosters(null)
+    setError('')
+    // A collection also says which films are in it.
+    if (c.id.startsWith('col:')) {
+      setBusy(true)
+      const r = await call('GET', `/lookup/collection?id=${c.id}`)
+      setBusy(false)
+      if (r.ok) onPick(c, null, false, r.data.collection as CollectionDetail)
+      else setError(errorOf(r, 'The films in that collection could not be fetched.'))
+    }
     if (c.source === 'tmdb') {
       const r = await call('GET', `/lookup/posters?id=${c.id}`)
       if (r.ok) setPosters(r.data.posters as { ref: string; thumb: string }[])

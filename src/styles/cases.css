@@ -275,3 +275,116 @@
 .cs-steelbook .cs-gloss {
   background: linear-gradient(115deg, transparent 16%, rgb(255 255 255 / 48%) 32%, transparent 44%, rgb(255 255 255 / 24%) 66%, transparent 82%);
 }
+
+/* Criterion Collection: a clear case, so the plastic is mostly light caught on its edges. */
+.cs-criterion {
+  --plastic: rgb(205 220 235 / 30%);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 62%),
+    inset 0 0 0 2px rgb(255 255 255 / 14%),
+    1px 3px 5px rgb(0 0 0 / 55%);
+}
+
+/* Criterion's logo and side tab, drawn over artwork that doesn't have them. */
+.cs-crit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cs-crit-logo {
+  color: #fff;
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 75%));
+}
+
+.cs-crit-tab rect {
+  fill: #d8d8d3;
+}
+
+.cs-crit-tab text {
+  fill: #1c1c1c;
+  font-family: var(--font-ui);
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* ---------- Box sets: a thick box with its side turned a little toward you, and no plastic or hinge ---------- */
+
+.cs-boxset {
+  flex: none;
+  display: flex;
+  height: var(--case-h, 150px);
+  filter: drop-shadow(1px 3px 3px rgb(0 0 0 / 55%));
+}
+
+.cs-side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--case-h, 150px) * 0.03);
+  width: calc(var(--case-h, 150px) * var(--depth));
+  padding: calc(var(--case-h, 150px) * 0.055) 0 calc(var(--case-h, 150px) * 0.04);
+  overflow: hidden;
+  background:
+    linear-gradient(to right, rgb(0 0 0 / 40%), rgb(0 0 0 / 14%) 65%, rgb(255 255 255 / 16%)),
+    var(--side);
+  color: var(--ink);
+  /* Turned away from you a little: the far edge is shorter than the near one. */
+  clip-path: polygon(0 3.5%, 100% 0, 100% 100%, 0 96.5%);
+}
+
+.cs-side-logo {
+  flex: none;
+  width: calc(var(--case-h, 150px) * 0.075);
+  height: calc(var(--case-h, 150px) * 0.075);
+}
+
+.cs-side-title {
+  flex: 1;
+  min-height: 0;
+  writing-mode: vertical-rl;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 700 calc(var(--case-h, 150px) * var(--title, 0.072)) / 1 var(--font-title);
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.cs-side-title.long {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.12;
+}
+
+.cs-side-format {
+  flex: none;
+  max-width: 100%;
+  padding: 0 1px;
+  overflow: hidden;
+  font: 700 calc(var(--case-h, 150px) * 0.04) / 1.15 var(--font-ui);
+  text-align: center;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+/* The front of the box: the picture right to the edges. */
+.cs.cs-front {
+  border-radius: 0 2px 2px 0;
+  background: var(--side);
+  box-shadow: inset 1px 0 0 rgb(255 255 255 / 30%);
+}
+
+.cs-front .cs-face {
+  padding: 1px;
+}
+
+.cs-front .cs-art {
+  border-radius: 0;
+  box-shadow: none;
+}

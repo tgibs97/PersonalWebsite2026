@@ -157,19 +157,32 @@ export function splitSeason(query: string): { title: string; season: number | nu
   return m && Number(m[2]) > 0 ? { title: m[1].trim(), season: Number(m[2]) } : { title: query.trim(), season: null }
 }
 
+/** "Spider-Man trilogy" or "Alien box set": the words at the end say it is a set, which TMDB's collection names don't use. */
+const withoutSetWords = (query: string) => query.replace(/[\s:,-]*\b(collection|trilogy|quadrilogy|box ?set|anthology|saga)\s*$/i, '').trim() || query
+
 /**
  * Films and TV on TMDB. A film is found by its title. A show is found by its title too, and if the words end in a season
- * ("Loki Season 1") the result is that season, with its own poster, which is what a box set looks like.
+ * ("Loki Season 1") the result is that season, with its own poster, which is what a box set looks like. TMDB's film
+ * collections ("Spider-Man Collection") are included too, for box sets; `boxset` puts them first.
  */
-export async function searchFilms(env: Env, query: string): Promise<Candidate[]> {
+export async function searchFilms(env: Env, query: string, boxset = false): Promise<Candidate[]> {
   const b = bases(env)
   const { title, season } = splitSeason(query)
-  const [movies, shows, movieGenres, tvGenres] = await Promise.all([
+  const [movies, shows, sets, movieGenres, tvGenres] = await Promise.all([
     getJson<{ results?: TmdbMovie[] }>(...tmdbRequest(env, `/search/movie?query=${encodeURIComponent(query)}&include_adult=false&language=en-US&page=1`), TMDB_REFUSED),
     getJson<{ results?: TmdbShow[] }>(...tmdbRequest(env, `/search/tv?query=${encodeURIComponent(title)}&include_adult=false&language=en-US&page=1`), TMDB_REFUSED),
+    season === null
+      ? getJson<{ results?: { id: number; name?: string; poster_path?: string | null }[] }>(...tmdbRequest(env, `/search/collection?query=${encodeURIComponent(withoutSetWords(query))}&language=en-US&page=1`), TMDB_REFUSED)
+      : Promise.resolve({ results: [] }),
     genreNames(env, 'movie'),
     genreNames(env, 'tv'),
   ])
+
+  const setCandidates = (sets.results ?? []).slice(0, boxset ? 5 : 3).flatMap((c): Candidate[] => {
+    if (typeof c.id !== 'number' || !c.name) return []
+    const poster = posterOf(c.poster_path)
+    return [{ source: 'tmdb', id: `col:${c.id}`, title: c.name, year: null, genre: '', note: 'Collection', cover: poster, thumb: poster ? `${b.tmdbImg}/w185${poster}` : null }]
+  })
 
   const filmCandidates = (movies.results ?? []).flatMap((m): Candidate[] => {
     if (typeof m.id !== 'number' || !m.title) return []
@@ -209,15 +222,54 @@ export async function searchFilms(env: Env, query: string): Promise<Candidate[]>
     ]
   })
 
-  // Asked for a season, the seasons come first; otherwise films do.
-  return (season === null ? [...filmCandidates.slice(0, 7), ...showCandidates] : [...showCandidates, ...filmCandidates.slice(0, 4)]).slice(0, 12)
+  // Asked for a season, the seasons come first; otherwise films do. Collections lead for a box set, and follow otherwise.
+  const rest = (season === null ? [...filmCandidates.slice(0, 7), ...showCandidates] : [...showCandidates, ...filmCandidates.slice(0, 4)]).slice(0, 12 - setCandidates.length)
+  return boxset ? [...setCandidates, ...rest] : [...rest, ...setCandidates]
 }
 
-/** Every poster TMDB has for a film, a show or one season, best first, so Trent can pick the one that looks most like his case. */
+export interface CollectionDetail {
+  title: string
+  /** The year of the first film. */
+  year: number | null
+  /** The genres the films share most. */
+  genre: string
+  /** The films, oldest first. */
+  contents: string[]
+}
+
+/** What is in one TMDB collection (the films that are out), for filling in a box set. */
+export async function filmCollection(env: Env, id: string): Promise<CollectionDetail> {
+  const m = /^col:(\d{1,10})$/.exec(id)
+  if (!m) throw new SourceError('That is not a collection id.', 400)
+  const [data, genres] = await Promise.all([
+    getJson<{ name?: string; parts?: { title?: string; release_date?: string; genre_ids?: number[] }[] }>(...tmdbRequest(env, `/collection/${m[1]}?language=en-US`), TMDB_REFUSED),
+    genreNames(env, 'movie'),
+  ])
+  const today = new Date().toISOString().slice(0, 10)
+  const parts = (data.parts ?? [])
+    .filter((p) => p.title && p.release_date && p.release_date <= today)
+    .sort((a, b) => a.release_date!.localeCompare(b.release_date!))
+    .slice(0, LIMITS.contents)
+  const counts = new Map<string, number>()
+  for (const p of parts) for (const g of p.genre_ids ?? []) if (genres.has(g)) counts.set(genres.get(g)!, (counts.get(genres.get(g)!) ?? 0) + 1)
+  const genre = [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([name]) => name)
+    .join(', ')
+  return {
+    title: (data.name ?? '').slice(0, LIMITS.title),
+    year: yearOf(parts[0]?.release_date),
+    genre: genre.slice(0, LIMITS.genre),
+    contents: parts.map((p) => p.title!.slice(0, LIMITS.title)),
+  }
+}
+
+/** Every poster TMDB has for a film, a show, one season or a collection, best first, so Trent can pick the one that looks most like his case. */
 export async function filmPosters(env: Env, id: string): Promise<Picture[]> {
-  const m = /^(?:(\d{1,10})|tv:(\d{1,10})(?::(\d{1,2}))?)$/.exec(id)
-  if (!m) throw new SourceError('That is not a film or show id.', 400)
-  const path = m[1] ? `/movie/${m[1]}/images` : m[3] ? `/tv/${m[2]}/season/${m[3]}/images` : `/tv/${m[2]}/images`
+  const m = /^(?:(\d{1,10})|tv:(\d{1,10})(?::(\d{1,2}))?|col:(\d{1,10}))$/.exec(id)
+  if (!m) throw new SourceError('That is not a film, show or collection id.', 400)
+  const path = m[1] ? `/movie/${m[1]}/images` : m[4] ? `/collection/${m[4]}/images` : m[3] ? `/tv/${m[2]}/season/${m[3]}/images` : `/tv/${m[2]}/images`
   const b = bases(env)
   const data = await getJson<{ posters?: { file_path?: string }[] }>(...tmdbRequest(env, `${path}?include_image_language=en,null`), TMDB_REFUSED)
   return (data.posters ?? [])

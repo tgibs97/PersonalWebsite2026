@@ -1,0 +1,315 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Spinner } from '../os/Spinner'
+import { useCurrentUser } from '../os/session'
+import { useWindows } from '../os/windows'
+import { Case, caseOf, coverUrl, type Kind } from './shelf/cases'
+import '../styles/shelf.css'
+
+/*
+ * The Shelf: the video games and films Trent owns, standing on wooden shelves, each in a model of its own case
+ * (see ./shelf/cases.tsx). Anyone logged on can browse and search it. The Worker (worker/shelf.ts) sends the whole
+ * list in one go, so searching and filtering happen here, instantly. Trent adds and edits items in the Shelf Manager.
+ */
+
+interface Item {
+  id: string
+  kind: Kind
+  title: string
+  platform: string
+  edition: string
+  year: number | null
+  genre: string
+  notes: string
+  cover: string | null
+  /** 'box': the picture is the case's whole front. 'poster': just artwork, so the case draws its own strip. */
+  art: 'box' | 'poster'
+  /** When it was added, in ms. */
+  added: number
+}
+
+type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready'; items: Item[] }
+type Sort = 'title' | 'newest' | 'oldest' | 'added'
+
+const GAP = 12
+/** The shelf's inner padding on each side, and the height of a case, which is smaller on a narrow window. */
+const SIDE = 14
+const caseHeight = (width: number) => (width > 0 && width < 480 ? 118 : 150)
+
+/** "The Matrix" sorts under M. */
+const sortKey = (title: string) => title.toLowerCase().replace(/^(the|a|an)\s+/, '')
+
+const genresOf = (item: Item) => item.genre.split(',').map((g) => g.trim()).filter(Boolean)
+
+const matches = (item: Item, words: string[]) => {
+  const haystack = [item.title, item.platform, item.edition, item.genre, item.notes, item.year ?? '', item.kind === 'game' ? 'game video game' : 'film movie'].join(' ').toLowerCase()
+  return words.every((w) => haystack.includes(w))
+}
+
+export function Shelf() {
+  const [load, setLoad] = useState<Load>({ state: 'loading' })
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState<'all' | Kind>('all')
+  const [platform, setPlatform] = useState('')
+  const [genre, setGenre] = useState('')
+  const [steel, setSteel] = useState(false)
+  const [sort, setSort] = useState<Sort>('title')
+  const [open, setOpen] = useState<Item | null>(null)
+  const user = useCurrentUser()
+  const { open: openWindow } = useWindows()
+
+  const fetchItems = useCallback(async () => {
+    setLoad({ state: 'loading' })
+    try {
+      const res = await fetch('/api/shelf', { credentials: 'same-origin' })
+      const data = (await res.json()) as { ok?: boolean; items?: Item[] }
+      setLoad(res.ok && data.ok && Array.isArray(data.items) ? { state: 'ready', items: data.items } : { state: 'error' })
+    } catch {
+      setLoad({ state: 'error' })
+    }
+  }, [])
+
+  useEffect(() => {
+    void fetchItems()
+  }, [fetchItems])
+
+  const items = load.state === 'ready' ? load.items : []
+
+  // What can be picked in the drop-downs: only what the shelf (of the chosen kind) really has.
+  const ofKind = useMemo(() => items.filter((i) => kind === 'all' || i.kind === kind), [items, kind])
+  const platforms = useMemo(() => [...new Set(ofKind.map((i) => i.platform).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [ofKind])
+  const genres = useMemo(() => [...new Set(ofKind.flatMap(genresOf))].sort((a, b) => a.localeCompare(b)), [ofKind])
+  // A choice that the kind just changed away from is ignored rather than leaving an empty shelf with no explanation.
+  const platformNow = platforms.includes(platform) ? platform : ''
+  const genreNow = genres.includes(genre) ? genre : ''
+
+  const shown = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+    const list = ofKind.filter(
+      (i) =>
+        (!platformNow || i.platform === platformNow) &&
+        (!genreNow || genresOf(i).includes(genreNow)) &&
+        (!steel || /steel/i.test(i.edition)) &&
+        matches(i, words),
+    )
+    const byTitle = (a: Item, b: Item) => sortKey(a.title).localeCompare(sortKey(b.title))
+    return list.sort(
+      sort === 'newest' ? (a, b) => (b.year ?? 0) - (a.year ?? 0) || byTitle(a, b) : sort === 'oldest' ? (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || byTitle(a, b) : sort === 'added' ? (a, b) => b.added - a.added : byTitle,
+    )
+  }, [ofKind, query, platformNow, genreNow, steel, sort])
+
+  const filtering = query.trim() !== '' || kind !== 'all' || platformNow !== '' || genreNow !== '' || steel
+
+  // The shelves hold as many cases as fit across, so how wide the window is decides where each row ends.
+  const cabinet = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const ready = load.state === 'ready' && items.length > 0
+  useLayoutEffect(() => {
+    const el = cabinet.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)))
+    observer.observe(el)
+    setWidth(el.clientWidth)
+    return () => observer.disconnect()
+  }, [ready])
+
+  const height = caseHeight(width)
+  const rows = useMemo(() => {
+    const room = Math.max(width - SIDE * 2, 1)
+    const packed: Item[][] = []
+    let row: Item[] = []
+    let used = 0
+    for (const item of shown) {
+      const w = Math.round(height * caseOf(item.platform, item.edition).ratio)
+      if (row.length > 0 && used + GAP + w > room) {
+        packed.push(row)
+        row = []
+        used = 0
+      }
+      used += (row.length > 0 ? GAP : 0) + w
+      row.push(item)
+    }
+    if (row.length > 0) packed.push(row)
+    return packed
+  }, [shown, width, height])
+
+  return (
+    <div className="sh">
+      {load.state === 'loading' && <Spinner block label="Loading the shelf…" />}
+      {load.state === 'error' && (
+        <div className="sh-note">
+          <p>The shelf can’t be reached right now.</p>
+          <button className="xp-button sh-small" onClick={() => void fetchItems()}>
+            Try again
+          </button>
+        </div>
+      )}
+
+      {load.state === 'ready' && (
+        <>
+          <div className="sh-bar">
+            <input
+              className="sh-search"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search the shelf"
+              aria-label="Search the shelf"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <div className="sh-kinds" role="group" aria-label="Show">
+              {(['all', 'game', 'film'] as const).map((k) => (
+                <button key={k} className="sh-kind" aria-pressed={kind === k} onClick={() => setKind(k)}>
+                  {k === 'all' ? 'All' : k === 'game' ? 'Games' : 'Films'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="sh-bar sh-filters">
+            <label>
+              <span className="sh-lbl">{kind === 'film' ? 'Format' : kind === 'game' ? 'Platform' : 'Platform or format'}</span>
+              <select value={platformNow} onChange={(e) => setPlatform(e.target.value)} aria-label={kind === 'film' ? 'Format' : kind === 'game' ? 'Platform' : 'Platform or format'}>
+                <option value="">{kind === 'film' ? 'Any format' : kind === 'game' ? 'Any platform' : 'Any platform or format'}</option>
+                {platforms.map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span className="sh-lbl">Genre</span>
+              <select value={genreNow} onChange={(e) => setGenre(e.target.value)} aria-label="Genre">
+                <option value="">Any genre</option>
+                {genres.map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+            </label>
+            <label className="sh-check">
+              <input type="checkbox" className="xp-check" checked={steel} onChange={(e) => setSteel(e.target.checked)} />
+              <span>Steelbooks only</span>
+            </label>
+            <label className="sh-sort">
+              <span className="sh-lbl">Sort</span>
+              <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+                <option value="title">Title, A to Z</option>
+                <option value="newest">Year, newest first</option>
+                <option value="oldest">Year, oldest first</option>
+                <option value="added">Recently added</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="sh-scroll">
+            {items.length === 0 ? (
+              <p className="sh-note">
+                The shelf is empty for now.
+                {user?.admin && (
+                  <>
+                    {' '}
+                    <button className="xp-button sh-small" onClick={() => openWindow('shelf-manager')}>
+                      Open the Shelf Manager
+                    </button>
+                  </>
+                )}
+              </p>
+            ) : shown.length === 0 ? (
+              <p className="sh-note">Nothing on the shelf matches that. Try different words, or clear a filter.</p>
+            ) : (
+              <div className="sh-cabinet" ref={cabinet} style={{ '--case-h': `${height}px` } as CSSProperties}>
+                {rows.map((row, r) => (
+                  <div className="sh-row" key={r}>
+                    <div className="sh-books">
+                      {row.map((item) => (
+                        <button
+                          key={item.id}
+                          className="sh-item"
+                          onClick={() => setOpen(item)}
+                          title={[item.title, item.platform].filter(Boolean).join(' · ')}
+                          aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : ''].filter(Boolean).join(', ')}
+                        >
+                          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} />
+                        </button>
+                      ))}
+                    </div>
+                    <div className="sh-board" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="sh-status" role="status">
+            <span>
+              {filtering ? `${shown.length} of ${items.length} items` : items.length === 1 ? '1 item' : `${items.length} items`}
+            </span>
+            {user?.admin && (
+              <button className="xp-button sh-small" onClick={() => openWindow('shelf-manager')}>
+                Edit the shelf…
+              </button>
+            )}
+          </div>
+        </>
+      )}
+
+      {open && <Details item={open} onClose={() => setOpen(null)} />}
+    </div>
+  )
+}
+
+/** A closer look at one item: its case, larger, and everything known about it. */
+function Details({ item, onClose }: { item: Item; onClose: () => void }) {
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => root.current?.focus(), [])
+  const facts: [string, string][] = [
+    ['Type', item.kind === 'game' ? 'Video game' : 'Film'],
+    [item.kind === 'game' ? 'Platform' : 'Format', item.platform],
+    ['Edition', item.edition],
+    ['Year', item.year === null ? '' : String(item.year)],
+    ['Genre', item.genre],
+  ]
+  return (
+    <div className="sh-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        className="window active sh-props"
+        ref={root}
+        tabIndex={-1}
+        role="dialog"
+        aria-label={item.title}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onClose()
+        }}
+      >
+        <div className="titlebar">
+          <span className="titlebar-text">{item.title}</span>
+          <div className="titlebar-buttons">
+            <button className="tb-btn tb-close" aria-label="Close" onClick={onClose} type="button">
+              <svg width="21" height="21" viewBox="0 0 21 21" aria-hidden="true" stroke="#fff" strokeWidth="2.4" strokeLinecap="round">
+                <path d="M6 6l9 9M15 6l-9 9" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div className="sh-props-body">
+          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} height={230} />
+          <div className="sh-facts">
+            <h2>{item.title}</h2>
+            <dl>
+              {facts
+                .filter(([, value]) => value)
+                .map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+            </dl>
+            {item.notes && <p className="sh-notes">{item.notes}</p>}
+            <button className="xp-button sh-small sh-close" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -1,4 +1,5 @@
 import type { IconArt } from '../../os/types'
+import { shelfIcon } from '../shelf/icons'
 
 /** Icons for the admin-only apps. They live here, not in the shared icon set, so nobody else downloads them. */
 export const chartIcon: IconArt = {
@@ -37,6 +38,21 @@ export const controlPanelIcon: IconArt = {
       <rect x="27" y="19" width="5" height="6" rx="1" fill="#3fae4a" stroke="#22762c" />
       <rect x="15" y="26" width="5" height="6" rx="1" fill="#e0453a" stroke="#9c2218" />
       <rect x="23" y="33" width="5" height="6" rx="1" fill="#f5a623" stroke="#b36f00" />
+    </>
+  ),
+}
+
+/** Shelf Manager: the shelf, with a pencil. */
+export const shelfManagerIcon: IconArt = {
+  art: (
+    <>
+      {shelfIcon.art}
+      <g transform="rotate(40 34 34)">
+        <rect x="31" y="16" width="6" height="22" fill="#f5c542" stroke="#8a6a00" strokeWidth=".8" />
+        <path d="M31 38h6l-3 6z" fill="#f3d9b1" stroke="#8a6a00" strokeWidth=".8" />
+        <path d="M33 41.5h2l-1 2.5z" fill="#333" />
+        <rect x="31" y="13" width="6" height="4" fill="#e0453a" stroke="#8a2118" strokeWidth=".8" />
+      </g>
     </>
   ),
 }

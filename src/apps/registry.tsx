@@ -6,6 +6,8 @@ import { Letterboxd } from './Letterboxd'
 import { Photos } from './Photos'
 import { Projects } from './Projects'
 import { RecycleBin } from './RecycleBin'
+import { Shelf } from './Shelf'
+import { shelfIcon } from './shelf/icons'
 
 /**
  * Every page on the site is an "app". Public apps are listed here; members-only apps (hidden from Guests)
@@ -45,6 +47,14 @@ const publicApps: AppDef[] = [
     size: { width: 760, height: 500 },
     shortcut: 'grid',
     component: Letterboxd,
+  },
+  {
+    id: 'shelf',
+    title: 'Shelf',
+    icon: shelfIcon,
+    size: { width: 780, height: 560 },
+    shortcut: 'grid',
+    component: Shelf,
   },
   {
     id: 'backlogged',

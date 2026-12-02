@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { shrinkPicture } from '../../os/shrinkPicture'
 import { LoadingImage, Spinner } from '../../os/Spinner'
 import css from '../../styles/wishlist.css?inline'
 
@@ -105,28 +106,6 @@ function hostOf(url: string): string {
 }
 
 const dateOf = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-
-/**
- * Re-draws a picture smaller (1600 px on its longest side) as a JPEG before it is sent. That keeps uploads
- * quick, and drawing it afresh drops everything hidden in the original file, like where a photo was taken.
- */
-async function shrinkPicture(file: File): Promise<Blob> {
-  if (file.size > 40 * 1024 * 1024) throw new Error('That file is too big.')
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-  const scale = Math.min(1, PICTURE_EDGE / Math.max(bitmap.width, bitmap.height))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('This browser cannot resize pictures.')
-  ctx.fillStyle = '#fff' // JPEG has no see-through, so a transparent PNG gets a white background
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
-  if (!blob) throw new Error('That file could not be read as a picture.')
-  return blob
-}
 
 export function Wishlist() {
   const [state, setState] = useState<{ phase: 'loading' } | { phase: 'error' } | { phase: 'ready'; data: Loaded }>({ phase: 'loading' })
@@ -846,7 +825,7 @@ function Editor({
     for (const [n, file] of list.entries()) {
       setMessage(`Adding picture ${n + 1} of ${list.length}…`)
       try {
-        const r = await call('POST', `/items/${item.id}/images`, await shrinkPicture(file))
+        const r = await call('POST', `/items/${item.id}/images`, await shrinkPicture(file, PICTURE_EDGE))
         if (!r.ok) problems.push(`${file.name}: ${errorOf(r, 'could not be added.')}`)
       } catch (err) {
         problems.push(`${file.name}: ${err instanceof Error ? err.message : 'could not be added.'}`)

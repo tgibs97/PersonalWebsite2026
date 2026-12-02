@@ -1,0 +1,246 @@
+import { json, readJson, readLimited } from './http'
+import { fetchCover, filmPosters, searchFilms, searchGames, SourceError } from './shelf-sources'
+import { cleanQuery, isKind, LIMITS, parseShelfItem, type CoverSource } from './shelf-validate'
+import { isAdmin, type UserId } from './users'
+import { isUuid, sniffImage } from './wishlist-validate'
+
+/*
+ * The Shelf: the video games and films Trent owns. Items are rows in D1; cover pictures are files in R2
+ * (shelf/<id>, in the same bucket as the Wishlist's pictures).
+ *
+ *   /api/shelf              what everyone who is logged on can see (Guests too): the list, and the cover pictures.
+ *     GET /                   every item
+ *     GET /covers/<id>        a cover picture
+ *
+ *   /api/shelf-admin        the Shelf Manager, for Trent only. (A separate prefix, so the Control Panel can switch
+ *                           the Shelf and the Manager off independently.)
+ *     GET    /items                       every item
+ *     POST   /items                       add one          { kind, title, platform, edition, year, genre, notes, cover? }
+ *     PUT    /items/<id>                  change one       (the same; leave "cover" out to keep the picture)
+ *     DELETE /items/<id>                  remove one, and its picture
+ *     POST   /items/<id>/cover            put the raw picture file on it (the person's own picture)
+ *     GET    /lookup?kind=film|game&q=    search TMDB (films) or IGDB (games) for box art
+ *     GET    /lookup/posters?id=          the posters TMDB has for one film
+ *
+ * "cover" is never a web address: it names a picture on TMDB or IGDB ({ source, ref }), and the Worker builds the
+ * address itself (see shelf-sources.ts), downloads the picture and keeps its own copy in R2.
+ *
+ * Only reached with a valid session (see worker/index.ts).
+ */
+
+const COVER_CACHE_S = 7 * 24 * 3600
+
+/** For pictures: if one were ever opened as a page it would be inert, and no other site may embed it. */
+const INERT = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  'Cross-Origin-Resource-Policy': 'same-origin',
+}
+
+interface Row {
+  id: string
+  kind: string
+  title: string
+  platform: string
+  edition: string
+  year: number | null
+  genre: string
+  notes: string
+  cover: string | null
+  art: string
+  created_at: number
+}
+
+const toItem = (r: Row) => ({
+  id: r.id,
+  kind: r.kind,
+  title: r.title,
+  platform: r.platform,
+  edition: r.edition,
+  year: r.year,
+  genre: r.genre,
+  notes: r.notes,
+  cover: r.cover,
+  art: r.art,
+  added: r.created_at,
+})
+
+const gone = () => json({ ok: false }, 404)
+
+export async function shelf(request: Request, env: Env, user: UserId): Promise<Response> {
+  const response = await route(request, env, user)
+  return request.method === 'HEAD' ? new Response(null, response) : response
+}
+
+async function route(request: Request, env: Env, user: UserId): Promise<Response> {
+  const url = new URL(request.url)
+  const method = request.method === 'HEAD' ? 'GET' : request.method
+  const admin = url.pathname === '/api/shelf-admin' || url.pathname.startsWith('/api/shelf-admin/')
+  const parts = url.pathname.split('/').slice(3).filter((p, i, all) => !(p === '' && i === all.length - 1)) // after /api/shelf or /api/shelf-admin
+
+  if (!env.DB || !env.IMAGES) {
+    console.error(JSON.stringify({ message: 'shelf unavailable: the DB or IMAGES binding is missing' }))
+    return json({ ok: false, reason: 'unavailable' }, 503)
+  }
+
+  try {
+    if (!admin) {
+      if (method !== 'GET') return json({ ok: false }, 405)
+      if (parts.length === 0) return await list(env)
+      if (parts[0] === 'covers' && parts.length === 2) return await serveCover(request, env, parts[1])
+      return gone()
+    }
+
+    if (!isAdmin(user)) return json({ ok: false }, 403)
+    // Only this site's own pages use the API. Every write must also say, with an Origin header, that it came from here.
+    if (request.headers.get('Sec-Fetch-Site') === 'cross-site') return json({ ok: false }, 403)
+    if (method !== 'GET' && request.headers.get('Origin') !== url.origin) return json({ ok: false }, 403)
+
+    const [a, id, b] = parts
+    if (a === 'items' && id === undefined) {
+      if (method === 'GET') return await list(env)
+      if (method === 'POST') return await createItem(request, env)
+    }
+    if (a === 'items' && isUuid(id) && b === undefined) {
+      if (method === 'PUT') return await updateItem(request, env, id)
+      if (method === 'DELETE') return await deleteItem(env, id)
+    }
+    if (a === 'items' && isUuid(id) && b === 'cover' && parts.length === 3 && method === 'POST') return await uploadCover(request, env, id)
+    if (a === 'lookup' && id === undefined && method === 'GET') return await lookup(env, url)
+    if (a === 'lookup' && id === 'posters' && parts.length === 2 && method === 'GET') return await posters(env, url)
+    return gone()
+  } catch (err) {
+    if (err instanceof SourceError) return json({ ok: false, error: err.message }, err.status)
+    // Only the error itself is logged, never what a request contained.
+    console.error(JSON.stringify({ message: 'shelf: request failed', error: String(err).slice(0, 300) }))
+    return json({ ok: false, reason: 'error' }, 500)
+  }
+}
+
+// ---------- Reading ----------
+
+async function list(env: Env): Promise<Response> {
+  const { results } = await env.DB.prepare('SELECT * FROM shelf_items ORDER BY title COLLATE NOCASE').all<Row>()
+  return json({ ok: true, items: results.map(toItem) })
+}
+
+async function serveCover(request: Request, env: Env, coverId: string): Promise<Response> {
+  if (!isUuid(coverId)) return gone()
+  const object = await env.IMAGES.get(`shelf/${coverId}`)
+  if (!object) return gone()
+  const type = object.httpMetadata?.contentType
+  if (type !== 'image/jpeg' && type !== 'image/png' && type !== 'image/webp') return gone()
+  // A cover's id changes whenever its picture does, so a browser may keep it for good.
+  const headers = new Headers({ ...INERT, 'Content-Type': type, 'Cache-Control': `private, max-age=${COVER_CACHE_S}, immutable`, ETag: object.httpEtag })
+  if (request.headers.get('If-None-Match') === object.httpEtag) return new Response(null, { status: 304, headers })
+  return new Response(object.body, { status: 200, headers })
+}
+
+// ---------- Trent: editing ----------
+
+/** Downloads a picture from TMDB or IGDB and keeps it in R2. Returns its new id. */
+async function storeCover(env: Env, source: CoverSource, ref: string): Promise<string> {
+  const { bytes, type } = await fetchCover(env, source, ref)
+  const id = crypto.randomUUID()
+  await env.IMAGES.put(`shelf/${id}`, bytes, { httpMetadata: { contentType: type } })
+  return id
+}
+
+const dropCover = (env: Env, coverId: string | null | undefined) => (coverId && isUuid(coverId) ? env.IMAGES.delete(`shelf/${coverId}`) : Promise.resolve())
+
+async function createItem(request: Request, env: Env): Promise<Response> {
+  const parsed = parseShelfItem(await readJson(request, LIMITS.jsonBytes))
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM shelf_items').first<{ n: number }>()
+  if ((count?.n ?? 0) >= LIMITS.items) return json({ ok: false, error: `The shelf is full (${LIMITS.items} items).` }, 409)
+
+  const i = parsed.value
+  const cover = i.cover ? await storeCover(env, i.cover.source, i.cover.ref) : null
+  // A film poster is artwork only; a game's box art or a picture of Trent's own is usually the whole box front.
+  const art = i.art ?? (i.cover?.source === 'tmdb' ? 'poster' : 'box')
+  const id = crypto.randomUUID()
+  const now = Date.now()
+  try {
+    await env.DB.prepare(
+      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?10, ?10)`,
+    )
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art)
+      .run()
+  } catch (err) {
+    await dropCover(env, cover)
+    throw err
+  }
+  return json({ ok: true, id }, 201)
+}
+
+async function updateItem(request: Request, env: Env, id: string): Promise<Response> {
+  const parsed = parseShelfItem(await readJson(request, LIMITS.jsonBytes))
+  if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
+  const existing = await env.DB.prepare('SELECT cover, art FROM shelf_items WHERE id = ?').bind(id).first<{ cover: string | null; art: string }>()
+  if (!existing) return gone()
+
+  const i = parsed.value
+  // undefined: keep the picture. null: take it off. Otherwise a new one replaces it.
+  const cover = i.cover === undefined ? existing.cover : i.cover === null ? null : await storeCover(env, i.cover.source, i.cover.ref)
+  // Without an "art" in the request, a new picture from TMDB is a poster and one from elsewhere a box front; otherwise it stays as it was.
+  const art = i.art ?? (i.cover ? (i.cover.source === 'tmdb' ? 'poster' : 'box') : existing.art)
+  try {
+    await env.DB.prepare(
+      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, updated_at = ?10 WHERE id = ?1`,
+    )
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art)
+      .run()
+  } catch (err) {
+    if (cover !== existing.cover) await dropCover(env, cover)
+    throw err
+  }
+  if (cover !== existing.cover) await dropCover(env, existing.cover)
+  return json({ ok: true, cover, art })
+}
+
+async function deleteItem(env: Env, id: string): Promise<Response> {
+  const row = await env.DB.prepare('SELECT cover FROM shelf_items WHERE id = ?').bind(id).first<{ cover: string | null }>()
+  if (!row) return gone()
+  await env.DB.prepare('DELETE FROM shelf_items WHERE id = ?').bind(id).run()
+  await dropCover(env, row.cover)
+  return json({ ok: true })
+}
+
+/** Trent's own picture, as the raw file. */
+async function uploadCover(request: Request, env: Env, id: string): Promise<Response> {
+  const existing = await env.DB.prepare('SELECT cover FROM shelf_items WHERE id = ?').bind(id).first<{ cover: string | null }>()
+  if (!existing) return gone()
+
+  const claimed = (request.headers.get('Content-Type') ?? '').toLowerCase().split(';')[0].trim()
+  if (claimed !== 'image/jpeg' && claimed !== 'image/png' && claimed !== 'image/webp') return json({ ok: false, error: 'Pictures must be JPEG, PNG or WebP.' }, 415)
+  const bytes = await readLimited(request, LIMITS.coverBytes)
+  if (!bytes) return json({ ok: false, error: 'That picture is too big (4 MB at most).' }, 413)
+  // What the file really is, from its first bytes: the claimed type proves nothing.
+  const type = sniffImage(bytes)
+  if (!type) return json({ ok: false, error: 'That file is not a JPEG, PNG or WebP picture.' }, 415)
+
+  const cover = crypto.randomUUID()
+  await env.IMAGES.put(`shelf/${cover}`, bytes, { httpMetadata: { contentType: type } })
+  const result = await env.DB.prepare('UPDATE shelf_items SET cover = ?2, updated_at = ?3 WHERE id = ?1').bind(id, cover, Date.now()).run()
+  if (result.meta.changes === 0) {
+    await dropCover(env, cover)
+    return gone()
+  }
+  await dropCover(env, existing.cover)
+  return json({ ok: true, cover }, 201)
+}
+
+// ---------- Trent: finding box art ----------
+
+async function lookup(env: Env, url: URL): Promise<Response> {
+  const kind = url.searchParams.get('kind')
+  const query = cleanQuery(url.searchParams.get('q'))
+  if (!isKind(kind) || !query) return json({ ok: false, error: 'Type a title to look for.' }, 400)
+  const results = kind === 'film' ? await searchFilms(env, query) : await searchGames(env, query)
+  return json({ ok: true, results })
+}
+
+async function posters(env: Env, url: URL): Promise<Response> {
+  return json({ ok: true, posters: await filmPosters(env, url.searchParams.get('id') ?? '') })
+}

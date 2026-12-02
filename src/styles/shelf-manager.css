@@ -1,0 +1,439 @@
+/*
+ * The Shelf Manager window (src/apps/admin/ShelfManager.tsx). Imported with `?inline` so it ships inside the
+ * admin-only bundle: nobody but the owner downloads it. (The case models it shows are in cases.css.)
+ */
+
+.sm {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--xp-beige);
+  color: #000;
+  font-size: 11px;
+}
+
+.sm button,
+.sm label.xp-button {
+  cursor: default;
+}
+
+.sm input[type='text'],
+.sm input[type='search'],
+.sm select,
+.sm textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 5px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+  font: 11px var(--font-ui);
+  color: #000;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sm input:focus,
+.sm select:focus,
+.sm textarea:focus {
+  outline: 1px solid var(--xp-select);
+  outline-offset: -1px;
+}
+
+.sm textarea {
+  min-height: 60px;
+  resize: vertical;
+}
+
+.sm-small {
+  padding: 2px 8px;
+}
+
+.sm-note {
+  margin: 0;
+  padding: 14px;
+  color: #444;
+  text-align: center;
+}
+
+.sm-error {
+  margin: 0;
+  color: #b3261e;
+}
+
+.sm-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 10px;
+  border-bottom: 1px solid #c5c2b2;
+  background: #fde7e4;
+  color: #7a1b14;
+}
+
+.sm-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* ---------- The list ---------- */
+
+.sm-side {
+  flex: none;
+  width: 250px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #c5c2b2;
+  background: #fff;
+}
+
+.sm-side-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-bottom: 1px solid #c5c2b2;
+  background: linear-gradient(to bottom, #faf9f4, #e8e5d6);
+}
+
+.sm-side-bar .xp-button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sm-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sm-row {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 1px solid #eee;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.sm-row b,
+.sm-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sm-row small {
+  opacity: 0.75;
+}
+
+.sm-row.selected {
+  background: var(--xp-select);
+  color: #fff;
+}
+
+.sm-count {
+  flex: none;
+  padding: 3px 8px;
+  border-top: 1px solid #c5c2b2;
+  background: var(--xp-beige);
+  color: #333;
+}
+
+/* ---------- The editor ---------- */
+
+.sm-editor {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sm-field > span,
+.sm-section > span {
+  font-weight: 700;
+  color: #333;
+}
+
+.sm-two {
+  display: flex;
+  gap: 10px;
+}
+
+.sm-two .sm-field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Video game / Film: two toolbar-style buttons, the chosen one pressed in. */
+.sm-kinds {
+  display: flex;
+  gap: 3px;
+}
+
+.sm-kind {
+  padding: 3px 12px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  font: 11px var(--font-ui);
+}
+
+.sm-kind:hover {
+  border-color: #c3bfa9;
+  background: #f8f7f1;
+}
+
+.sm-kind[aria-pressed='true'] {
+  border-color: #316ac5;
+  background: #c1d2ee;
+  box-shadow: inset 1px 1px 2px rgb(0 0 0 / 18%);
+}
+
+.sm-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sm-cover {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid #7f9db9;
+  background: repeating-linear-gradient(90deg, #3b2415 0 7px, #402819 7px 14px);
+}
+
+.sm-cover-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.sm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 230px;
+  color: #f3e9dc;
+}
+
+.sm-check input {
+  margin-top: 1px;
+}
+
+.sm-cover-side small {
+  max-width: 220px;
+  color: #e9dccb;
+}
+
+/* "Use my own picture…" is a label wearing a button's look, with the real file box hidden inside it. */
+.sm-upload {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+}
+
+.sm-upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: default;
+}
+
+.sm-upload.off {
+  color: #8a8a80;
+}
+
+.sm-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.sm-spacer {
+  flex: 1;
+}
+
+.sm-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---------- Finding box art ---------- */
+
+.sm-finder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+}
+
+.sm-finder-bar {
+  display: flex;
+  gap: 6px;
+}
+
+.sm-finder-bar .xp-button {
+  flex: none;
+}
+
+.sm-results {
+  margin: 0;
+  padding: 0;
+  max-height: 210px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid #d4d0c8;
+}
+
+.sm-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-bottom: 1px solid #eee;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.sm-result:hover {
+  background: #eaf2fd;
+}
+
+.sm-result.selected {
+  background: var(--xp-select);
+  color: #fff;
+}
+
+.sm-result img,
+.sm-nothumb {
+  flex: none;
+  width: 34px;
+  height: 48px;
+  object-fit: cover;
+  border: 1px solid #c5c2b2;
+}
+
+.sm-nothumb {
+  display: grid;
+  place-items: center;
+  background: #eee;
+  color: #888;
+  font-size: 9px;
+  text-align: center;
+}
+
+.sm-result b,
+.sm-result small {
+  display: block;
+}
+
+.sm-result small {
+  opacity: 0.75;
+}
+
+.sm-posters p {
+  margin: 4px 0;
+}
+
+.sm-posters > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.sm-poster {
+  padding: 2px;
+  border: 2px solid transparent;
+  background: none;
+}
+
+.sm-poster img {
+  display: block;
+  height: 70px;
+}
+
+.sm-poster:hover {
+  border-color: #c3bfa9;
+}
+
+.sm-poster.selected {
+  border-color: var(--xp-select);
+}
+
+/* ---------- Small screens and touch (the two rules are explained in luna.css) ---------- */
+
+@media (max-width: 700px) {
+  .sm-main {
+    flex-direction: column;
+  }
+
+  .sm-side {
+    width: auto;
+    max-height: 34%;
+    border-right: 0;
+    border-bottom: 1px solid #c5c2b2;
+  }
+
+  .sm-editor {
+    flex: 1 1 0;
+  }
+
+  .sm-two {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .sm-two .sm-field {
+    flex: 1 1 130px;
+  }
+
+  .sm-cover {
+    flex-wrap: wrap;
+  }
+}
+
+@media (pointer: coarse) {
+  .sm-row {
+    padding-block: 8px;
+  }
+
+  .sm-kind {
+    padding: 7px 14px;
+  }
+
+  .sm-result {
+    padding-block: 7px;
+  }
+}

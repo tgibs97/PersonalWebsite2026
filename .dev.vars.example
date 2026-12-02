@@ -33,6 +33,17 @@ IMMICH_ACCESS_CLIENT_SECRET=
 # any link whose Description contains [site] appears in the Photos app ([private] hides it from Guests).
 IMMICH_API_KEY=
 
+# The Shelf app's box-art lookup (Trent's Shelf Manager). All optional: without them the manager still works, you
+# just type items in and upload your own pictures. Films come from TMDB: a free account at themoviedb.org gives an
+# "API Read Access Token". Games come from IGDB, run by Twitch: a free app at dev.twitch.tv/console gives a client id
+# and secret. In production set all three with `wrangler secret put`.
+TMDB_TOKEN=
+IGDB_CLIENT_ID=
+IGDB_CLIENT_SECRET=
+
+# Testing only: the address of a local stand-in for those services. Ignored unless TURNSTILE_TEST_MODE is "true".
+SHELF_MOCK_BASE=
+
 # Production only (set with `wrangler secret put` / the dashboard, not here):
 #   TURNSTILE_SITE_KEY      your real widget's sitekey (a plain var in wrangler.jsonc)
 #   TURNSTILE_SECRET_KEY    your real widget's secret
@@ -43,4 +54,5 @@ IMMICH_API_KEY=
 #   IMMICH_ACCESS_CLIENT_ID      the tgos-site service token's Client ID
 #   IMMICH_ACCESS_CLIENT_SECRET  the tgos-site service token's Client Secret
 #   IMMICH_API_KEY               the read-only (sharedLink.read) Immich API key
+#   TMDB_TOKEN, IGDB_CLIENT_ID, IGDB_CLIENT_SECRET   the box-art lookup keys described above (optional)
 #   IMMICH_URL can stay in wrangler.jsonc `vars`: it isn't secret, and Access blocks it without the token.

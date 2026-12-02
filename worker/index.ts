@@ -2,6 +2,7 @@ import { bump, ensureVisitor, noteLogin, record, report, visitorOf } from './ana
 import { arcade } from './arcade'
 import { appOfApi, controls, switchedOffFor, switchedOffResponse } from './controls'
 import { photos } from './photos'
+import { shelf } from './shelf'
 import { wishlist } from './wishlist'
 import { endPassCookie, endSessionCookie, passUser, sessionUser, startPassCookie, startSessionCookie } from './session'
 import { MAX_TOKEN_LENGTH, verifyTurnstile } from './turnstile'
@@ -206,6 +207,7 @@ export default {
       if (owner && (await switchedOffFor(env, user)).has(owner)) return switchedOffResponse()
       if (pathname === '/api/photos' || pathname.startsWith('/api/photos/')) return photos(request, env, ctx, user)
       if (pathname === '/api/wishlist' || pathname.startsWith('/api/wishlist/')) return wishlist(request, env, user)
+      if (/^\/api\/shelf(-admin)?(\/|$)/.test(pathname)) return shelf(request, env, user)
       if (pathname === '/api/arcade' || pathname.startsWith('/api/arcade/')) return arcade(request, env, user)
       if (pathname === '/api/desk') return record(request, env, ctx, user)
       if (pathname === '/api/desk/report') return report(request, env, user)

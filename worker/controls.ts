@@ -8,7 +8,7 @@ import { isAdmin, isUserId, USERS, type UserId } from './users'
  *   PUT /api/controls/apps    { apps: { "<app id>": { guests?: bool, family?: bool, trent?: bool } } }   (Trent only)
  *
  * The user's own list of switched-off apps comes with /api/whoami, so the desktop can leave them out. The
- * Photos, Wishlist and Paper Toss APIs check the same list on every request, so a hidden app can't be used
+ * Photos, Wishlist, Shelf and Paper Toss APIs check the same list on every request, so a hidden app can't be used
  * by calling its API directly either. An (app, user) pair with no row is on, so a fresh database changes nothing.
  * Trent can switch things off for himself too: the Control Panel can never be switched off, so he can always
  * switch it back on.
@@ -25,6 +25,8 @@ const LOCKED = new Set(['control-panel'])
 const API_OWNERS: [prefix: string, app: string][] = [
   ['/api/photos', 'photos'],
   ['/api/wishlist', 'wishlist'],
+  ['/api/shelf', 'shelf'],
+  ['/api/shelf-admin', 'shelf-manager'],
   ['/api/arcade', 'recycle-bin'],
   ['/api/desk/report', 'analytics'],
 ]

@@ -1,0 +1,310 @@
+/* The Shelf (src/apps/Shelf.tsx): wooden shelves of cased games and films, with search and filters. */
+
+.sh {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--xp-beige);
+  color: #000;
+  font-size: 11px;
+}
+
+.sh button {
+  cursor: default;
+}
+
+.sh-small {
+  padding: 2px 9px;
+}
+
+.sh-note {
+  margin: 0;
+  padding: 24px 16px;
+  color: #444;
+  text-align: center;
+}
+
+/* ---------- Search and filters ---------- */
+
+.sh-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 5px 8px;
+  border-bottom: 1px solid #c5c2b2;
+  background: linear-gradient(to bottom, #faf9f4, #e8e5d6);
+}
+
+.sh-filters {
+  gap: 6px 14px;
+  padding-block: 4px;
+  background: var(--xp-beige);
+}
+
+.sh-filters label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sh-sort {
+  margin-left: auto;
+}
+
+.sh-search {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+  font: 12px var(--font-ui);
+  color: #000;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sh-search:focus,
+.sh-filters select:focus {
+  outline: 1px solid var(--xp-select);
+  outline-offset: -1px;
+}
+
+.sh-filters select {
+  max-width: 150px;
+  padding: 2px 3px;
+  border: 1px solid #7f9db9;
+  background: #fff;
+  font: 11px var(--font-ui);
+}
+
+/* Games / Films: Explorer-toolbar buttons, flat until pointed at, the chosen one pressed in. */
+.sh-kinds {
+  display: flex;
+  gap: 3px;
+}
+
+.sh-kind {
+  padding: 2px 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  font: 11px var(--font-ui);
+}
+
+.sh-kind:hover {
+  border-color: #c3bfa9;
+  background: #f8f7f1;
+}
+
+.sh-kind[aria-pressed='true'] {
+  border-color: #316ac5;
+  background: #c1d2ee;
+  box-shadow: inset 1px 1px 2px rgb(0 0 0 / 18%);
+}
+
+/* ---------- The shelves ---------- */
+
+.sh-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #fff;
+}
+
+.sh-scroll > .sh-note {
+  background: #fff;
+}
+
+/* The bookcase: a wooden frame round a dark back wall. */
+.sh-cabinet {
+  margin: 10px;
+  border: solid #6e4624;
+  border-width: 8px 10px 10px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(90deg, #3b2415 0 7px, #402819 7px 14px);
+  box-shadow:
+    0 0 0 1px #2c1a0e,
+    inset 0 0 22px rgb(0 0 0 / 65%);
+}
+
+.sh-books {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 16px 14px 0;
+  min-height: calc(var(--case-h) + 16px);
+}
+
+/* The board a row of cases stands on. */
+.sh-board {
+  height: 14px;
+  border-top: 1px solid #e3b57d;
+  background: linear-gradient(to bottom, #c99a60, #a8733c 40%, #7f5128);
+  box-shadow: 0 5px 8px rgb(0 0 0 / 45%);
+}
+
+.sh-item {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  line-height: 0;
+  transition: transform 0.12s ease-out;
+}
+
+.sh-item:hover,
+.sh-item:focus-visible {
+  transform: translateY(-5px);
+}
+
+.sh-item:focus-visible {
+  outline: 2px solid #f8b330;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sh-item {
+    transition: none;
+  }
+}
+
+/* ---------- Status bar ---------- */
+
+.sh-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-top: 1px solid #c5c2b2;
+  background: var(--xp-beige);
+  color: #333;
+}
+
+/* ---------- The close-up ---------- */
+
+.sh-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  background: rgba(0, 20, 80, 0.35);
+}
+
+/* The site's XP window frame (see .window in luna.css), sitting in the middle rather than placed absolutely. */
+.sh-props {
+  position: relative;
+  width: min(520px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  outline: none;
+}
+
+.sh-props-body {
+  display: flex;
+  gap: 18px;
+  padding: 16px;
+  overflow: auto;
+  background: var(--xp-beige);
+}
+
+.sh-facts {
+  flex: 1;
+  min-width: 0;
+}
+
+.sh-facts h2 {
+  margin: 0 0 8px;
+  color: #0b3a9e;
+  font: 700 17px var(--font-title);
+  overflow-wrap: anywhere;
+}
+
+.sh-facts dl {
+  margin: 0;
+}
+
+.sh-facts dl > div {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid #d8d4c4;
+}
+
+.sh-facts dt {
+  flex: none;
+  width: 68px;
+  color: #666;
+}
+
+.sh-facts dd {
+  margin: 0;
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.sh-notes {
+  margin: 10px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sh-close {
+  margin-top: 14px;
+  min-width: 75px;
+}
+
+/* ---------- Small screens and touch (the two rules are explained in luna.css) ---------- */
+
+@media (max-width: 700px) {
+  /* The drop-downs say what they are in their own first line, so their labels make way for more shelf. */
+  .sh-lbl {
+    display: none;
+  }
+
+  .sh-filters {
+    gap: 6px 10px;
+  }
+
+  .sh-cabinet {
+    margin: 6px;
+    border-width: 6px 7px 8px;
+  }
+
+  .sh-sort {
+    margin-left: 0;
+  }
+
+  .sh-filters select {
+    max-width: 120px;
+  }
+
+  .sh-props-body {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .sh-facts {
+    width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .sh-kind {
+    padding: 6px 13px;
+  }
+
+  .sh-check {
+    padding-block: 4px;
+  }
+}

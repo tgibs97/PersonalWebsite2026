@@ -350,7 +350,7 @@ function Editor({
           Video game
         </button>
         <button className="sm-kind" aria-pressed={draft.kind === 'film'} onClick={() => setKind('film')} type="button">
-          Film
+          Film / TV
         </button>
       </div>
 
@@ -517,7 +517,7 @@ function Finder({ kind, initial, onPick }: { kind: Kind; initial: string; onPick
           void search()
         }}
       >
-        <input type="text" value={query} maxLength={80} onChange={(e) => setQuery(e.target.value)} placeholder={kind === 'film' ? 'Film title' : 'Game title'} aria-label="Title to look for" />
+        <input type="text" value={query} maxLength={80} onChange={(e) => setQuery(e.target.value)} placeholder={kind === 'film' ? 'Film or show title (for a season, add “Season 1”)' : 'Game title'} aria-label="Title to look for" />
         <button className="xp-button sm-small" type="submit" disabled={busy || !query.trim()}>
           Search
         </button>

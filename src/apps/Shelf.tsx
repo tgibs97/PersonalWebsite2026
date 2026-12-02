@@ -41,7 +41,7 @@ const sortKey = (title: string) => title.toLowerCase().replace(/^(the|a|an)\s+/,
 const genresOf = (item: Item) => item.genre.split(',').map((g) => g.trim()).filter(Boolean)
 
 const matches = (item: Item, words: string[]) => {
-  const haystack = [item.title, item.platform, item.edition, item.genre, item.notes, item.year ?? '', item.kind === 'game' ? 'game video game' : 'film movie'].join(' ').toLowerCase()
+  const haystack = [item.title, item.platform, item.edition, item.genre, item.notes, item.year ?? '', item.kind === 'game' ? 'game video game' : 'film movie tv show series season'].join(' ').toLowerCase()
   return words.every((w) => haystack.includes(w))
 }
 
@@ -160,7 +160,7 @@ export function Shelf() {
             <div className="sh-kinds" role="group" aria-label="Show">
               {(['all', 'game', 'film'] as const).map((k) => (
                 <button key={k} className="sh-kind" aria-pressed={kind === k} onClick={() => setKind(k)}>
-                  {k === 'all' ? 'All' : k === 'game' ? 'Games' : 'Films'}
+                  {k === 'all' ? 'All' : k === 'game' ? 'Games' : 'Films & TV'}
                 </button>
               ))}
             </div>

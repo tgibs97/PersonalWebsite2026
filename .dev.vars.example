@@ -35,7 +35,7 @@ IMMICH_API_KEY=
 
 # The Shelf app's box-art lookup (Trent's Shelf Manager). All optional: without them the manager still works, you
 # just type items in and upload your own pictures. Films come from TMDB: a free account at themoviedb.org gives an
-# "API Read Access Token". Games come from IGDB, run by Twitch: a free app at dev.twitch.tv/console gives a client id
+# "API Read Access Token" (the long one; the short "API Key" works too). Games come from IGDB, run by Twitch: a free app at dev.twitch.tv/console gives a client id
 # and secret. In production set all three with `wrangler secret put`.
 TMDB_TOKEN=
 IGDB_CLIENT_ID=

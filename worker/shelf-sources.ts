@@ -68,14 +68,19 @@ function bases(env: Env): typeof REAL {
   }
 }
 
-async function getJson<T>(url: string, init: RequestInit): Promise<T> {
+/** What to tell Trent when a service turns the key away. Each says which key to look at, since "the key" alone doesn't help. */
+const TMDB_REFUSED =
+  'TMDB didn’t accept the key. In your TMDB account (Settings, then API) copy the “API Read Access Token” (a very long text starting eyJ), or the shorter “API Key”, and set TMDB_TOKEN again with nothing else around it.'
+const TWITCH_REFUSED = 'Twitch didn’t accept the client id and secret. In the Twitch developer console, open the app’s Manage page, copy the Client ID, make a New Secret, and set IGDB_CLIENT_ID and IGDB_CLIENT_SECRET again.'
+
+async function getJson<T>(url: string, init: RequestInit, refused: string, alsoRefused: number[] = []): Promise<T> {
   let res: Response
   try {
     res = await fetch(url, { ...init, signal: AbortSignal.timeout(8000) })
   } catch {
     throw new SourceError('Couldn’t reach the lookup service. Try again in a moment.')
   }
-  if (res.status === 401 || res.status === 403) throw new SourceError('The lookup service didn’t accept the key it was given. Check that it is set correctly.')
+  if (res.status === 401 || res.status === 403 || alsoRefused.includes(res.status)) throw new SourceError(refused)
   if (!res.ok) throw new SourceError(`The lookup service answered with an error (${res.status}).`)
   try {
     return (await res.json()) as T
@@ -89,7 +94,7 @@ const yearOf = (date: unknown): number | null => {
   return Number.isInteger(y) && y >= LIMITS.year.min && y <= LIMITS.year.max ? y : null
 }
 
-// ---------- Films: TMDB ----------
+// ---------- Films and TV: TMDB ----------
 
 interface TmdbMovie {
   id: number
@@ -99,52 +104,124 @@ interface TmdbMovie {
   genre_ids?: number[]
 }
 
-let filmGenres: Map<number, string> | null = null
-
-function tmdbHeaders(env: Env): HeadersInit {
-  if (!env.TMDB_TOKEN) throw new SourceError('Film lookup isn’t set up yet (it needs a TMDB token). You can still type a film in and upload its picture.', 503)
-  return { Authorization: `Bearer ${env.TMDB_TOKEN}`, Accept: 'application/json' }
+interface TmdbShow {
+  id: number
+  name?: string
+  first_air_date?: string
+  poster_path?: string | null
+  genre_ids?: number[]
 }
 
-async function genreNames(env: Env): Promise<Map<number, string>> {
-  if (filmGenres) return filmGenres
-  const data = await getJson<{ genres?: { id: number; name: string }[] }>(`${bases(env).tmdb}/genre/movie/list?language=en`, { headers: tmdbHeaders(env) })
-  filmGenres = new Map((data.genres ?? []).map((g) => [g.id, g.name]))
-  return filmGenres
+interface TmdbSeason {
+  poster_path?: string | null
+  air_date?: string
 }
 
+/** Films and TV shows have their own lists of genres, fetched once each. */
+const genreLists: { movie?: Map<number, string>; tv?: Map<number, string> } = {}
+
+/**
+ * A secret as it was probably meant: without spaces or a line break at either end, without quotes around it (easy to
+ * paste in by accident), and without a leading "Bearer".
+ */
+const cleanKey = (value: string | undefined) => (value ?? '').trim().replace(/^["']+|["']+$/g, '').replace(/^Bearer\s+/i, '').trim()
+
+/**
+ * A request to TMDB. Its account page offers two keys: the long "API Read Access Token" (sent as a bearer token) and the
+ * short 32-character "API Key" (sent in the address). Either works here, so pasting the wrong one doesn't matter.
+ */
+function tmdbRequest(env: Env, path: string): [url: string, init: RequestInit] {
+  const key = cleanKey(env.TMDB_TOKEN)
+  if (!key) throw new SourceError('Film lookup isn’t set up yet (it needs a TMDB token). You can still type a film in and upload its picture.', 503)
+  const base = bases(env).tmdb
+  if (/^[0-9a-f]{32}$/i.test(key)) return [`${base}${path}${path.includes('?') ? '&' : '?'}api_key=${key}`, { headers: { Accept: 'application/json' } }]
+  return [`${base}${path}`, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } }]
+}
+
+async function genreNames(env: Env, type: 'movie' | 'tv'): Promise<Map<number, string>> {
+  const known = genreLists[type]
+  if (known) return known
+  const data = await getJson<{ genres?: { id: number; name: string }[] }>(...tmdbRequest(env, `/genre/${type}/list?language=en`), TMDB_REFUSED)
+  return (genreLists[type] = new Map((data.genres ?? []).map((g) => [g.id, g.name])))
+}
+
+const POSTER_PATH = /^\/[A-Za-z0-9]{8,64}\.(jpg|png)$/
+const posterOf = (path: unknown): string | null => (typeof path === 'string' && POSTER_PATH.test(path) ? path : null)
+
+/**
+ * "Loki Season 1", "Loki, Series 1" and "Loki S1" mean season 1 of Loki. (A bare "s" must be joined to its number, so
+ * "Ocean's 11" is left alone.)
+ */
+export function splitSeason(query: string): { title: string; season: number | null } {
+  const m = /^(.+?)[\s,:-]+(?:season|series)\s*0*(\d{1,2})$/i.exec(query.trim()) ?? /^(.+?)\s+s0*(\d{1,2})$/i.exec(query.trim())
+  return m && Number(m[2]) > 0 ? { title: m[1].trim(), season: Number(m[2]) } : { title: query.trim(), season: null }
+}
+
+/**
+ * Films and TV on TMDB. A film is found by its title. A show is found by its title too, and if the words end in a season
+ * ("Loki Season 1") the result is that season, with its own poster, which is what a box set looks like.
+ */
 export async function searchFilms(env: Env, query: string): Promise<Candidate[]> {
   const b = bases(env)
-  const headers = tmdbHeaders(env)
-  const [data, genres] = await Promise.all([
-    getJson<{ results?: TmdbMovie[] }>(`${b.tmdb}/search/movie?query=${encodeURIComponent(query)}&include_adult=false&language=en-US&page=1`, { headers }),
-    genreNames(env),
+  const { title, season } = splitSeason(query)
+  const [movies, shows, movieGenres, tvGenres] = await Promise.all([
+    getJson<{ results?: TmdbMovie[] }>(...tmdbRequest(env, `/search/movie?query=${encodeURIComponent(query)}&include_adult=false&language=en-US&page=1`), TMDB_REFUSED),
+    getJson<{ results?: TmdbShow[] }>(...tmdbRequest(env, `/search/tv?query=${encodeURIComponent(title)}&include_adult=false&language=en-US&page=1`), TMDB_REFUSED),
+    genreNames(env, 'movie'),
+    genreNames(env, 'tv'),
   ])
-  return (data.results ?? []).slice(0, 12).flatMap((m): Candidate[] => {
+
+  const filmCandidates = (movies.results ?? []).flatMap((m): Candidate[] => {
     if (typeof m.id !== 'number' || !m.title) return []
-    const poster = m.poster_path && /^\/[A-Za-z0-9]{8,64}\.(jpg|png)$/.test(m.poster_path) ? m.poster_path : null
+    const poster = posterOf(m.poster_path)
     return [
       {
         source: 'tmdb',
         id: String(m.id),
         title: m.title,
         year: yearOf(m.release_date),
-        genre: (m.genre_ids ?? []).flatMap((g) => genres.get(g) ?? []).slice(0, 3).join(', '),
+        genre: (m.genre_ids ?? []).flatMap((g) => movieGenres.get(g) ?? []).slice(0, 3).join(', '),
         note: '',
         cover: poster,
         thumb: poster ? `${b.tmdbImg}/w185${poster}` : null,
       },
     ]
   })
+
+  // For a named season, ask each of the first few shows for that season (it has its own poster and date).
+  const found = (shows.results ?? []).filter((s) => typeof s.id === 'number' && s.name).slice(0, season === null ? 5 : 3)
+  const seasons = season === null ? [] : await Promise.all(found.map((s) => getJson<TmdbSeason>(...tmdbRequest(env, `/tv/${s.id}/season/${season}?language=en-US`), TMDB_REFUSED).catch(() => null)))
+  const showCandidates = found.flatMap((s, i): Candidate[] => {
+    const detail = seasons[i]
+    if (season !== null && !detail) return [] // that show has no such season
+    const poster = posterOf(detail?.poster_path) ?? posterOf(s.poster_path)
+    return [
+      {
+        source: 'tmdb',
+        id: season === null ? `tv:${s.id}` : `tv:${s.id}:${season}`,
+        title: season === null ? s.name! : `${s.name} Season ${season}`,
+        year: yearOf(detail?.air_date ?? s.first_air_date),
+        genre: (s.genre_ids ?? []).flatMap((g) => tvGenres.get(g) ?? []).slice(0, 3).join(', '),
+        note: season === null ? 'TV series' : 'TV season',
+        cover: poster,
+        thumb: poster ? `${b.tmdbImg}/w185${poster}` : null,
+      },
+    ]
+  })
+
+  // Asked for a season, the seasons come first; otherwise films do.
+  return (season === null ? [...filmCandidates.slice(0, 7), ...showCandidates] : [...showCandidates, ...filmCandidates.slice(0, 4)]).slice(0, 12)
 }
 
-/** Every poster TMDB has for a film, best first, so Trent can pick the one that looks most like his case. */
+/** Every poster TMDB has for a film, a show or one season, best first, so Trent can pick the one that looks most like his case. */
 export async function filmPosters(env: Env, id: string): Promise<Picture[]> {
-  if (!/^\d{1,10}$/.test(id)) throw new SourceError('That is not a film id.', 400)
+  const m = /^(?:(\d{1,10})|tv:(\d{1,10})(?::(\d{1,2}))?)$/.exec(id)
+  if (!m) throw new SourceError('That is not a film or show id.', 400)
+  const path = m[1] ? `/movie/${m[1]}/images` : m[3] ? `/tv/${m[2]}/season/${m[3]}/images` : `/tv/${m[2]}/images`
   const b = bases(env)
-  const data = await getJson<{ posters?: { file_path?: string }[] }>(`${b.tmdb}/movie/${id}/images?include_image_language=en,null`, { headers: tmdbHeaders(env) })
+  const data = await getJson<{ posters?: { file_path?: string }[] }>(...tmdbRequest(env, `${path}?include_image_language=en,null`), TMDB_REFUSED)
   return (data.posters ?? [])
-    .flatMap((p) => (p.file_path && /^\/[A-Za-z0-9]{8,64}\.(jpg|png)$/.test(p.file_path) ? [p.file_path] : []))
+    .flatMap((p) => posterOf(p.file_path) ?? [])
     .slice(0, 18)
     .map((ref) => ({ ref, thumb: `${b.tmdbImg}/w185${ref}` }))
 }
@@ -162,13 +239,16 @@ interface IgdbGame {
 
 let igdbToken: { value: string; expires: number } | null = null
 
+const igdbId = (env: Env) => cleanKey(env.IGDB_CLIENT_ID)
+
 async function igdbAccess(env: Env, fresh = false): Promise<string> {
-  if (!env.IGDB_CLIENT_ID || !env.IGDB_CLIENT_SECRET) {
+  if (!igdbId(env) || !cleanKey(env.IGDB_CLIENT_SECRET)) {
     throw new SourceError('Game lookup isn’t set up yet (it needs an IGDB client id and secret). You can still type a game in and upload its picture.', 503)
   }
   if (!fresh && igdbToken && igdbToken.expires > Date.now() + 60_000) return igdbToken.value
-  const url = `${bases(env).twitch}?client_id=${encodeURIComponent(env.IGDB_CLIENT_ID)}&client_secret=${encodeURIComponent(env.IGDB_CLIENT_SECRET)}&grant_type=client_credentials`
-  const data = await getJson<{ access_token?: string; expires_in?: number }>(url, { method: 'POST' })
+  const url = `${bases(env).twitch}?client_id=${encodeURIComponent(igdbId(env))}&client_secret=${encodeURIComponent(cleanKey(env.IGDB_CLIENT_SECRET))}&grant_type=client_credentials`
+  // Twitch answers a wrong client id with 400 and a wrong secret with 403.
+  const data = await getJson<{ access_token?: string; expires_in?: number }>(url, { method: 'POST' }, TWITCH_REFUSED, [400])
   if (!data.access_token) throw new SourceError('The game lookup service did not give back a login.')
   igdbToken = { value: data.access_token, expires: Date.now() + (data.expires_in ?? 3600) * 1000 }
   return igdbToken.value
@@ -180,7 +260,7 @@ export async function searchGames(env: Env, query: string): Promise<Candidate[]>
   const ask = async (fresh: boolean) =>
     fetch(`${b.igdb}/games`, {
       method: 'POST',
-      headers: { 'Client-ID': env.IGDB_CLIENT_ID, Authorization: `Bearer ${await igdbAccess(env, fresh)}`, Accept: 'application/json', 'Content-Type': 'text/plain' },
+      headers: { 'Client-ID': igdbId(env), Authorization: `Bearer ${await igdbAccess(env, fresh)}`, Accept: 'application/json', 'Content-Type': 'text/plain' },
       body,
       signal: AbortSignal.timeout(8000),
     })
@@ -192,7 +272,7 @@ export async function searchGames(env: Env, query: string): Promise<Candidate[]>
     if (err instanceof SourceError) throw err
     throw new SourceError('Couldn’t reach the lookup service. Try again in a moment.')
   }
-  if (res.status === 401 || res.status === 403) throw new SourceError('The lookup service didn’t accept the key it was given. Check that it is set correctly.')
+  if (res.status === 401 || res.status === 403) throw new SourceError('IGDB didn’t accept the login Twitch gave. Check that IGDB_CLIENT_ID and IGDB_CLIENT_SECRET come from the same Twitch app.')
   if (!res.ok) throw new SourceError(`The lookup service answered with an error (${res.status}).`)
   const games = (await res.json().catch(() => [])) as IgdbGame[]
   return (Array.isArray(games) ? games : []).flatMap((g): Candidate[] => {

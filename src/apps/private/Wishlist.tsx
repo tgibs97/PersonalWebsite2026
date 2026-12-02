@@ -196,6 +196,7 @@ function FamilyView({ data, reload }: { data: Loaded; reload: () => Promise<void
       <div className="wl-cards">
         <p className="wl-intro">
           Bought something? Press <b>I bought this</b> so nobody doubles up.
+          {!data.revealed && " Trent can't see this information."}
         </p>
         {data.items.length === 0 && <p className="wl-note">Nothing on the list yet.</p>}
         {data.items.length > 0 && shown.length === 0 && <p className="wl-note">{activeTag ? 'Everything in this group has been taken!' : "Everything's been taken!"}</p>}

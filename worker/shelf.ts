@@ -48,6 +48,9 @@ interface Row {
   notes: string
   cover: string | null
   art: string
+  fit: string
+  pos_x: number
+  pos_y: number
   created_at: number
 }
 
@@ -62,6 +65,9 @@ const toItem = (r: Row) => ({
   notes: r.notes,
   cover: r.cover,
   art: r.art,
+  fit: r.fit,
+  posX: r.pos_x,
+  posY: r.pos_y,
   added: r.created_at,
 })
 
@@ -162,10 +168,10 @@ async function createItem(request: Request, env: Env): Promise<Response> {
   const now = Date.now()
   try {
     await env.DB.prepare(
-      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?10, ?10)`,
+      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, fit, pos_x, pos_y, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?10, ?10)`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art)
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art, i.fit ?? 'cover', i.posX ?? 50, i.posY ?? 0)
       .run()
   } catch (err) {
     await dropCover(env, cover)
@@ -177,7 +183,9 @@ async function createItem(request: Request, env: Env): Promise<Response> {
 async function updateItem(request: Request, env: Env, id: string): Promise<Response> {
   const parsed = parseShelfItem(await readJson(request, LIMITS.jsonBytes))
   if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
-  const existing = await env.DB.prepare('SELECT cover, art FROM shelf_items WHERE id = ?').bind(id).first<{ cover: string | null; art: string }>()
+  const existing = await env.DB.prepare('SELECT cover, art, fit, pos_x, pos_y FROM shelf_items WHERE id = ?')
+    .bind(id)
+    .first<{ cover: string | null; art: string; fit: string; pos_x: number; pos_y: number }>()
   if (!existing) return gone()
 
   const i = parsed.value
@@ -185,18 +193,23 @@ async function updateItem(request: Request, env: Env, id: string): Promise<Respo
   const cover = i.cover === undefined ? existing.cover : i.cover === null ? null : await storeCover(env, i.cover.source, i.cover.ref)
   // Without an "art" in the request, a new picture from TMDB is a poster and one from elsewhere a box front; otherwise it stays as it was.
   const art = i.art ?? (i.cover ? (i.cover.source === 'tmdb' ? 'poster' : 'box') : existing.art)
+  // How the picture sits stays as it was too, except that a new picture starts out filling the case and held at the top.
+  const fresh = i.cover !== undefined && i.cover !== null
+  const fit = i.fit ?? (fresh ? 'cover' : existing.fit)
+  const posX = i.posX ?? (fresh ? 50 : existing.pos_x)
+  const posY = i.posY ?? (fresh ? 0 : existing.pos_y)
   try {
     await env.DB.prepare(
-      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, updated_at = ?10 WHERE id = ?1`,
+      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, fit = ?12, pos_x = ?13, pos_y = ?14, updated_at = ?10 WHERE id = ?1`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art)
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art, fit, posX, posY)
       .run()
   } catch (err) {
     if (cover !== existing.cover) await dropCover(env, cover)
     throw err
   }
   if (cover !== existing.cover) await dropCover(env, existing.cover)
-  return json({ ok: true, cover, art })
+  return json({ ok: true, cover, art, fit, posX, posY })
 }
 
 async function deleteItem(env: Env, id: string): Promise<Response> {

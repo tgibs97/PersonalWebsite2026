@@ -229,6 +229,22 @@
   gap: 5px;
 }
 
+.sm-fit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* A button that reads as a link, for "Put it back" inside a line of text. */
+.sm-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #9cc4ff;
+  font: inherit;
+  text-decoration: underline;
+}
+
 .sm-check {
   display: flex;
   align-items: flex-start;

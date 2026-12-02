@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Spinner } from '../os/Spinner'
 import { useCurrentUser } from '../os/session'
 import { useWindows } from '../os/windows'
-import { Case, caseOf, coverUrl, type Kind } from './shelf/cases'
+import { Case, caseOf, coverUrl, type Fit, type Kind } from './shelf/cases'
 import '../styles/shelf.css'
 
 /*
@@ -23,6 +23,10 @@ interface Item {
   cover: string | null
   /** 'box': the picture is the case's whole front. 'poster': just artwork, so the case draws its own strip. */
   art: 'box' | 'poster'
+  /** How the picture sits in the case, and where a filled one is held (percentages across and down). */
+  fit: Fit
+  posX: number
+  posY: number
   /** When it was added, in ms. */
   added: number
 }
@@ -227,7 +231,7 @@ export function Shelf() {
                           title={[item.title, item.platform].filter(Boolean).join(' · ')}
                           aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : ''].filter(Boolean).join(', ')}
                         >
-                          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} />
+                          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} fit={item.fit} pos={{ x: item.posX, y: item.posY }} />
                         </button>
                       ))}
                     </div>
@@ -290,7 +294,7 @@ function Details({ item, onClose }: { item: Item; onClose: () => void }) {
           </div>
         </div>
         <div className="sh-props-body">
-          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} height={230} />
+          <Case model={caseOf(item.platform, item.edition)} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} band={item.art === 'poster'} fit={item.fit} pos={{ x: item.posX, y: item.posY }} height={230} />
           <div className="sh-facts">
             <h2>{item.title}</h2>
             <dl>

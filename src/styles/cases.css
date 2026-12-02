@@ -69,6 +69,16 @@
   object-position: center top;
 }
 
+/* In the manager the picture can be dragged to move it within the case. */
+.cs-art.pan {
+  cursor: grab;
+  touch-action: none;
+}
+
+.cs-art.pan:active {
+  cursor: grabbing;
+}
+
 /* The platform strip, for a picture that doesn't already have one. It sits flush against the top of the artwork. */
 .cs-band {
   flex: none;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { shrinkPicture } from '../../os/shrinkPicture'
 import { Spinner } from '../../os/Spinner'
-import { Case, caseOf, coverUrl, EDITIONS, platformsFor, type Kind } from '../shelf/cases'
+import { Case, caseOf, coverUrl, EDITIONS, platformsFor, type Fit, type Kind } from '../shelf/cases'
 import css from '../../styles/shelf-manager.css?inline'
 
 /*
@@ -21,6 +21,9 @@ interface Item {
   notes: string
   cover: string | null
   art: Art
+  fit: Fit
+  posX: number
+  posY: number
 }
 
 /** Whether the picture is the case's whole front (strip and all) or just artwork. */
@@ -207,12 +210,16 @@ interface Draft {
   genre: string
   notes: string
   art: Art
+  /** How the picture fills the case, and where a filled one is held. */
+  fit: Fit
+  posX: number
+  posY: number
 }
 
 const draftOf = (item: Item | null, preset: Preset): Draft =>
   item
-    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art }
-    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box' }
+    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art, fit: item.fit, posX: item.posX, posY: item.posY }
+    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box', fit: 'cover', posX: 50, posY: 0 }
 
 function Editor({
   item,
@@ -283,6 +290,9 @@ function Editor({
       genre: draft.genre.trim(),
       notes: draft.notes.trim(),
       art: draft.art,
+      fit: draft.fit,
+      posX: draft.posX,
+      posY: draft.posY,
       ...(cover && 'source' in cover ? { cover: { source: cover.source, ref: cover.ref } } : dropCover ? { cover: null } : {}),
     }
     const r = item ? await call('PUT', `/items/${item.id}`, body) : await call('POST', '/items', body)
@@ -313,7 +323,8 @@ function Editor({
     try {
       const blob = await shrinkPicture(file, COVER_EDGE)
       setCover({ file: blob, preview: URL.createObjectURL(blob) })
-      setDraft((d) => ({ ...d, art: 'box' })) // a picture of his own is usually a photo or scan of the whole box front
+      // A picture of his own is usually a photo or scan of the whole box front, and starts out filling the case.
+      setDraft((d) => ({ ...d, art: 'box', fit: 'cover', posX: 50, posY: 0 }))
       setDropCover(false)
       setMessage('')
     } catch (err) {
@@ -337,7 +348,7 @@ function Editor({
     if (pickedCover) {
       setCover({ source: c.source, ref: pickedCover.ref, preview: pickedCover.thumb })
       // TMDB's pictures are posters (no strip); IGDB's are box fronts. The tick box below can correct either.
-      setDraft((d) => ({ ...d, art: c.source === 'tmdb' ? 'poster' : 'box' }))
+      setDraft((d) => ({ ...d, art: c.source === 'tmdb' ? 'poster' : 'box', fit: 'cover', posX: 50, posY: 0 }))
       setDropCover(false)
     }
     setMessage('')
@@ -399,7 +410,16 @@ function Editor({
       <div className="sm-section">
         <span>Cover</span>
         <div className="sm-cover">
-          <Case model={model} title={draft.title || 'Untitled'} cover={shownCover} band={draft.art === 'poster'} height={170} />
+          <Case
+            model={model}
+            title={draft.title || 'Untitled'}
+            cover={shownCover}
+            band={draft.art === 'poster'}
+            fit={draft.fit}
+            pos={{ x: draft.posX, y: draft.posY }}
+            onPosition={(x, y) => set({ posX: x, posY: y })}
+            height={170}
+          />
           <div className="sm-cover-side">
             <button className="xp-button sm-small" type="button" onClick={() => setFinding((f) => !f)} disabled={busy}>
               {finding ? 'Hide box art search' : 'Find box art…'}
@@ -420,6 +440,28 @@ function Editor({
               >
                 {cover ? 'Undo the new picture' : 'Remove the picture'}
               </button>
+            )}
+            {shownCover && (
+              <>
+                <div className="sm-fit" role="group" aria-label="How the picture fits the case">
+                  <button type="button" className={`xp-button sm-small${draft.fit === 'cover' ? ' selected' : ''}`} aria-pressed={draft.fit === 'cover'} onClick={() => set({ fit: 'cover' })}>
+                    Crop to fill the case
+                  </button>
+                  <button type="button" className={`xp-button sm-small${draft.fit === 'stretch' ? ' selected' : ''}`} aria-pressed={draft.fit === 'stretch'} onClick={() => set({ fit: 'stretch' })}>
+                    Squeeze or stretch to fit
+                  </button>
+                </div>
+                {draft.fit === 'cover' && (
+                  <small>
+                    Drag the picture to move it.{' '}
+                    {(draft.posX !== 50 || draft.posY !== 0) && (
+                      <button type="button" className="sm-link" onClick={() => set({ posX: 50, posY: 0 })}>
+                        Put it back
+                      </button>
+                    )}
+                  </small>
+                )}
+              </>
             )}
             {shownCover && (
               <label className="sm-check">

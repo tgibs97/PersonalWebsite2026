@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { LoadingImage } from '../../os/Spinner'
 import '../../styles/cases.css'
 
@@ -11,6 +11,9 @@ import '../../styles/cases.css'
  */
 
 export type Kind = 'game' | 'film'
+
+/** How a cover sits in its case: 'cover' fills it, cropping what overhangs; 'stretch' squeezes or stretches the whole picture to fit. */
+export type Fit = 'cover' | 'stretch'
 
 export interface CaseModel {
   id: string
@@ -97,14 +100,51 @@ interface CaseProps {
   cover?: string | null
   /** Draw the platform strip across the top: for a picture that is only artwork. (With no picture it is drawn anyway.) */
   band?: boolean
+  /** How the picture sits in the case. 'cover' (the default) fills it and crops the overhang; 'stretch' squeezes or stretches the whole picture to fit. */
+  fit?: Fit
+  /** Where a filled picture is held, as percentages across and down (50, 0: centred across, top edge showing). */
+  pos?: { x: number; y: number }
+  /** Given, the picture can be dragged to move it, and this is told where it ended up. (Only the manager does.) */
+  onPosition?: (x: number, y: number) => void
   /** Height in px. Left out, it takes --case-h from whatever it sits in (the shelf sets that). */
   height?: number
 }
 
+const clamp = (value: number) => Math.min(100, Math.max(0, value))
+
 /** One case, drawn with the item's cover inside it. */
-export function Case({ model, title, cover, band = false, height }: CaseProps) {
+export function Case({ model, title, cover, band = false, fit = 'cover', pos = { x: 50, y: 0 }, onPosition, height }: CaseProps) {
   const style = { '--ratio': model.ratio, ...(height ? { '--case-h': `${height}px` } : {}) } as CSSProperties
   const showBand = model.label !== '' && (band || !cover)
+  const art = useRef<HTMLSpanElement>(null)
+  const pannable = !!onPosition && !!cover && fit === 'cover'
+
+  /** Drag the picture: it follows the pointer, which means moving where it is held by a share of how far it overhangs. */
+  function startPan(e: ReactPointerEvent<HTMLSpanElement>) {
+    const box = art.current
+    const img = box?.querySelector('img')
+    if (!pannable || !box || !img || !img.naturalWidth || e.button !== 0) return
+    e.preventDefault()
+    box.setPointerCapture(e.pointerId)
+    const scale = Math.max(box.clientWidth / img.naturalWidth, box.clientHeight / img.naturalHeight)
+    // How far the picture overhangs the box, across and down (0 or less). Where it is held is a percentage of that.
+    const overX = box.clientWidth - img.naturalWidth * scale
+    const overY = box.clientHeight - img.naturalHeight * scale
+    const from = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y }
+    const move = (ev: PointerEvent) => {
+      const x = overX < -1 ? from.px + ((ev.clientX - from.x) / overX) * 100 : from.px
+      const y = overY < -1 ? from.py + ((ev.clientY - from.y) / overY) * 100 : from.py
+      onPosition?.(Math.round(clamp(x)), Math.round(clamp(y)))
+    }
+    const end = () => {
+      box.removeEventListener('pointermove', move)
+      box.removeEventListener('pointerup', end)
+      box.removeEventListener('pointercancel', end)
+    }
+    box.addEventListener('pointermove', move)
+    box.addEventListener('pointerup', end)
+    box.addEventListener('pointercancel', end)
+  }
   return (
     <span className={`cs cs-${model.id}`} style={style} aria-hidden="true">
       <span className="cs-spine" />
@@ -114,9 +154,9 @@ export function Case({ model, title, cover, band = false, height }: CaseProps) {
             <span>{model.label}</span>
           </span>
         )}
-        <span className="cs-art">
+        <span className={`cs-art${pannable ? ' pan' : ''}`} ref={art} onPointerDown={startPan} title={pannable ? 'Drag to move the picture' : undefined}>
           {cover ? (
-            <LoadingImage src={cover} alt="" loading="lazy" decoding="async" />
+            <LoadingImage src={cover} alt="" loading="lazy" decoding="async" draggable={false} style={{ objectFit: fit === 'stretch' ? 'fill' : 'cover', objectPosition: `${pos.x}% ${pos.y}%` }} />
           ) : (
             <span className="cs-noart" style={{ '--hue': hueOf(title) } as CSSProperties}>
               {title}

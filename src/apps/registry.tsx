@@ -50,7 +50,7 @@ const publicApps: AppDef[] = [
   },
   {
     id: 'shelf',
-    title: 'Shelf',
+    title: 'Media Shelf',
     icon: shelfIcon,
     size: { width: 780, height: 560 },
     shortcut: 'grid',

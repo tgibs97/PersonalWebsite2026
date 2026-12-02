@@ -37,6 +37,10 @@ export const isCoverRef = (source: unknown, ref: unknown): source is CoverSource
 export type Art = 'box' | 'poster'
 export const isArt = (value: unknown): value is Art => value === 'box' || value === 'poster'
 
+/** How a cover sits in its case: 'cover' fills it, cropping what overhangs; 'stretch' squeezes or stretches the whole picture to fit. */
+export type Fit = 'cover' | 'stretch'
+export const isFit = (value: unknown): value is Fit => value === 'cover' || value === 'stretch'
+
 export interface ShelfInput {
   kind: Kind
   title: string
@@ -49,6 +53,11 @@ export interface ShelfInput {
   cover: { source: CoverSource; ref: string } | null | undefined
   /** undefined = work it out from where the picture came from (a film poster is "poster", anything else "box"), or keep it. */
   art: Art | undefined
+  /** undefined = keep it as it was (or the default, for a new picture). */
+  fit: Fit | undefined
+  /** Where a cropped picture is held, as a percentage across and down (0 = left / top edge). undefined = keep (or the default). */
+  posX: number | undefined
+  posY: number | undefined
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -88,7 +97,13 @@ export function parseShelfItem(body: unknown): Parsed<ShelfInput> {
 
   if (b.art !== undefined && !isArt(b.art)) return fail('The picture is either a whole box front or just artwork.')
 
-  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art } }
+  if (b.fit !== undefined && !isFit(b.fit)) return fail('The picture either fills the case (cropped) or is stretched to fit it.')
+  const percent = (v: unknown) => (v === undefined ? undefined : typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 100 ? v : null)
+  const posX = percent(b.posX)
+  const posY = percent(b.posY)
+  if (posX === null || posY === null) return fail('The picture\u2019s position is a whole number from 0 to 100.')
+
+  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art, fit: b.fit, posX, posY } }
 }
 
 /** What a search for box art may ask for: a short piece of text. */

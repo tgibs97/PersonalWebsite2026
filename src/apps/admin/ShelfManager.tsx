@@ -3,6 +3,7 @@ import { shrinkPicture } from '../../os/shrinkPicture'
 import { Spinner } from '../../os/Spinner'
 import { Case, coverUrl, editionsFor, isCriterion, modelFor, platformsFor, sideColorFor, type Fit, type Kind } from '../shelf/cases'
 import { fetchReviews, Stars, type Reviews } from '../shelf/review'
+import { BarcodePanel } from './BarcodePanel'
 import { LetterboxdPanel } from './LetterboxdPanel'
 import css from '../../styles/shelf-manager.css?inline'
 
@@ -87,8 +88,8 @@ async function call(method: string, path: string, body?: unknown): Promise<Calle
 
 const errorOf = (r: Called, fallback: string) => (typeof r.data.error === 'string' ? r.data.error : fallback)
 
-/** An item's id, 'new' for a new one, 'letterboxd' for the Letterboxd page, or nothing. */
-type Selection = string | 'new' | 'letterboxd' | null
+/** An item's id, 'new' for a new one, 'letterboxd' or 'barcodes' for those pages, or nothing. */
+type Selection = string | 'new' | 'letterboxd' | 'barcodes' | null
 
 /** What a new item starts with: the same kind, platform and edition as the one before, so a run of similar items is quick to enter. */
 interface Preset {
@@ -124,7 +125,7 @@ export function ShelfManager() {
   )
   const current = selected && selected !== 'new' ? items.find((i) => i.id === selected) ?? null : null
   // If the selected item vanished (deleted elsewhere), fall back to nothing.
-  const effective: Selection = selected === 'new' || selected === 'letterboxd' ? selected : current ? current.id : null
+  const effective: Selection = selected === 'new' || selected === 'letterboxd' || selected === 'barcodes' ? selected : current ? current.id : null
 
   function choose(next: Selection) {
     if (next === effective && next !== 'new') return
@@ -190,6 +191,9 @@ export function ShelfManager() {
                 <button type="button" className="sm-link" onClick={() => choose('letterboxd')}>
                   Letterboxd reviews…
                 </button>
+                <button type="button" className="sm-link" onClick={() => choose('barcodes')}>
+                  Barcodes…
+                </button>
               </div>
             </div>
 
@@ -199,6 +203,8 @@ export function ShelfManager() {
               </div>
             ) : effective === 'letterboxd' ? (
               <LetterboxdPanel />
+            ) : effective === 'barcodes' ? (
+              <BarcodePanel />
             ) : (
               <Editor
                 key={effective === 'new' ? `new-${preset.kind}-${preset.platform}-${preset.edition}-${items.length}` : effective}

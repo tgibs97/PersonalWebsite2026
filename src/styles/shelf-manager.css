@@ -192,6 +192,35 @@
   color: #444;
 }
 
+/* ---------- Barcodes ---------- */
+
+/* (Doubled up to win over the plainer textarea rule above.) */
+.sm textarea.sm-codes-in {
+  flex: none;
+  min-height: 110px;
+}
+
+.sm .sm-codes {
+  flex: none;
+  padding: 0;
+  list-style: none;
+  border: 1px solid #d4d0c8;
+  background: #fff;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sm-codes li {
+  padding: 3px 7px;
+  border-bottom: 1px solid #eee;
+  overflow-wrap: anywhere;
+}
+
+.sm-codes code {
+  display: block;
+  color: #555;
+}
+
 /* ---------- The editor ---------- */
 
 .sm-editor {

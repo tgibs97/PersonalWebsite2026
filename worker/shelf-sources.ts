@@ -54,12 +54,14 @@ const REAL = {
   igdb: 'https://api.igdb.com/v4',
   twitch: 'https://id.twitch.tv/oauth2/token',
   igdbImg: 'https://images.igdb.com/igdb/image/upload',
+  upc: 'https://api.upcitemdb.com/prod/trial',
 }
 
 function bases(env: Env): typeof REAL {
   const mock = env.TURNSTILE_TEST_MODE === 'true' ? env.SHELF_MOCK_BASE : ''
   if (!mock) return REAL
   return {
+    upc: `${mock}/upc/prod/trial`,
     tmdb: `${mock}/tmdb/3`,
     tmdbImg: `${mock}/tmdb-img/t/p`,
     igdb: `${mock}/igdb/v4`,
@@ -369,4 +371,43 @@ export async function fetchCover(env: Env, source: CoverSource, ref: string): Pr
     }
   }
   throw new SourceError('Couldn’t download that picture. Try another, or upload your own.')
+}
+
+// ---------- Barcodes: UPCitemdb ----------
+
+/*
+ * What the barcode on a box stands for, from UPCitemdb's free lookup (no key needed). It only lets its own website call
+ * it from a browser, so the Worker asks. The free allowance (100 a day, 6 a minute) is counted per internet address,
+ * and the Worker's addresses are shared with other people's Workers, so it can be turned away through no doing of
+ * ours. The answer says when that is what happened.
+ */
+export type BarcodeAnswer = (
+  | { outcome: 'found'; title: string; brand: string }
+  | { outcome: 'unknown' }
+  /** Turned away: asked again too soon ('fast'), or the day's allowance is used up ('spent'). */
+  | { outcome: 'fast' | 'spent' }
+  | { outcome: 'error'; status: number }
+) & {
+  /** How many lookups the service says are left today for the address that asked, if it says. */
+  left: number | null
+}
+
+export async function lookupBarcode(env: Env, code: string): Promise<BarcodeAnswer> {
+  let res: Response
+  try {
+    res = await fetch(`${bases(env).upc}/lookup?upc=${code}`, { headers: { Accept: 'application/json', 'User-Agent': 'media-shelf' }, signal: AbortSignal.timeout(8000) })
+  } catch {
+    return { outcome: 'error', status: 0, left: null }
+  }
+  const header = res.headers.get('x-ratelimit-remaining')
+  const left = header !== null && /^\d+$/.test(header) ? Number(header) : null
+  const body = (await res.json().catch(() => null)) as { code?: unknown; items?: { title?: unknown; brand?: unknown }[] } | null
+
+  if (res.status === 429) return { outcome: body?.code === 'TOO_FAST' ? 'fast' : 'spent', left }
+  if (res.status === 404 && body?.code === 'NOT_FOUND') return { outcome: 'unknown', left }
+  if (!res.ok || !Array.isArray(body?.items)) return { outcome: 'error', status: res.status, left }
+
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, 300) : '')
+  const title = text(body.items[0]?.title)
+  return title ? { outcome: 'found', title, brand: text(body.items[0]?.brand), left } : { outcome: 'unknown', left }
 }

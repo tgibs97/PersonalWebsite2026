@@ -154,3 +154,12 @@ export function cleanQuery(value: unknown): string | null {
   const text = cleanText(value, LIMITS.query)
   return text ? text : null
 }
+
+/** The 12 digits of an American barcode or the 13 of a European one, with a check digit that agrees; else null. */
+export function cleanBarcode(value: unknown): string | null {
+  const code = typeof value === 'string' ? value.replace(/[\s-]/g, '') : ''
+  if (!/^\d{12,13}$/.test(code)) return null
+  // From the right, every other digit counts three times, and the total ends in 0.
+  const sum = [...code].reverse().reduce((total, digit, i) => total + Number(digit) * (i % 2 ? 3 : 1), 0)
+  return sum % 10 === 0 ? code : null
+}

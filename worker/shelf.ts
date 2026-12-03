@@ -1,7 +1,7 @@
 import { json, readJson, readLimited } from './http'
 import { letterboxdAdmin, refreshFeedIfStale, reviewsFor, scoresFor } from './letterboxd'
-import { fetchCover, filmCollection, filmPosters, searchFilms, searchGames, SourceError } from './shelf-sources'
-import { cleanQuery, isKind, LIMITS, parseShelfItem, type CoverSource } from './shelf-validate'
+import { fetchCover, filmCollection, filmPosters, lookupBarcode, searchFilms, searchGames, SourceError } from './shelf-sources'
+import { cleanBarcode, cleanQuery, isKind, LIMITS, parseShelfItem, type CoverSource } from './shelf-validate'
 import { isAdmin, type UserId } from './users'
 import { isUuid, sniffImage } from './wishlist-validate'
 
@@ -24,6 +24,7 @@ import { isUuid, sniffImage } from './wishlist-validate'
  *     GET    /lookup?kind=film|game&q=    search TMDB (films) or IGDB (games) for box art
  *     GET    /lookup/posters?id=          the posters TMDB has for one film, show, season or collection
  *     GET    /lookup/collection?id=       what is in one TMDB collection (for a box set)
+ *     GET    /lookup/barcode?code=        what UPCitemdb says a barcode stands for
  *     GET    /letterboxd                  how many reviews are held, and when they last came in
  *     POST   /letterboxd/import           part of Trent's Letterboxd export   { replace, films }
  *     POST   /letterboxd/feed             read the diary feed now
@@ -149,6 +150,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, user: Us
     if (a === 'lookup' && id === undefined && method === 'GET') return await lookup(env, url)
     if (a === 'lookup' && id === 'posters' && parts.length === 2 && method === 'GET') return await posters(env, url)
     if (a === 'lookup' && id === 'collection' && parts.length === 2 && method === 'GET') return await collection(env, url)
+    if (a === 'lookup' && id === 'barcode' && parts.length === 2 && method === 'GET') return await barcode(env, url)
     return gone()
   } catch (err) {
     if (err instanceof SourceError) return json({ ok: false, error: err.message }, err.status)
@@ -317,4 +319,13 @@ async function collection(env: Env, url: URL): Promise<Response> {
 
 async function posters(env: Env, url: URL): Promise<Response> {
   return json({ ok: true, posters: await filmPosters(env, url.searchParams.get('id') ?? '') })
+}
+
+async function barcode(env: Env, url: URL): Promise<Response> {
+  const code = cleanBarcode(url.searchParams.get('code'))
+  if (!code) return json({ ok: false, error: 'That isn’t a barcode number. It should be the 12 or 13 digits under the bars.' }, 400)
+  const answer = await lookupBarcode(env, code)
+  // So the logs show how often the shared allowance turns the site away.
+  console.log(JSON.stringify({ message: 'shelf: barcode lookup', outcome: answer.outcome, left: answer.left }))
+  return json({ ok: true, ...answer })
 }

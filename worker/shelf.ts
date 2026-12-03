@@ -34,7 +34,9 @@ import { isUuid, sniffImage } from './wishlist-validate'
  * Only reached with a valid session (see worker/index.ts).
  */
 
+/** How long a browser may keep a cover, and how long Cloudflare's cache may. */
 const COVER_CACHE_S = 7 * 24 * 3600
+const EDGE_COVER_S = 30 * 24 * 3600
 
 /** For pictures: if one were ever opened as a page it would be inert, and no other site may embed it. */
 const INERT = {
@@ -123,7 +125,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, user: Us
         ctx.waitUntil(refreshFeedIfStale(env))
         return await list(env, true)
       }
-      if (parts[0] === 'covers' && parts.length === 2) return await serveCover(request, env, parts[1])
+      if (parts[0] === 'covers' && parts.length === 2) return await serveCover(request, env, ctx, parts[1])
       if (parts[0] === 'reviews' && parts.length === 2 && isUuid(parts[1])) return (await reviewsFor(env, parts[1])) ?? gone()
       return gone()
     }
@@ -167,16 +169,29 @@ async function list(env: Env, scored = false): Promise<Response> {
   return json({ ok: true, items: items.map((item) => ({ ...item, score: scores.get(item.id) ?? null })) })
 }
 
-async function serveCover(request: Request, env: Env, coverId: string): Promise<Response> {
+/**
+ * A cover picture, from Cloudflare's cache when it can be, so storage (R2, whose free tier counts reads) is only asked
+ * the first time. A cover's id changes whenever its picture does, so a kept copy is never out of date; one that has
+ * been removed lingers there, at its unguessable address, until it expires. The cache is only looked in after the
+ * visitor has been checked (worker/index.ts), and its key is not an address that serves anything.
+ */
+async function serveCover(request: Request, env: Env, ctx: ExecutionContext, coverId: string): Promise<Response> {
   if (!isUuid(coverId)) return gone()
-  const object = await env.IMAGES.get(`shelf/${coverId}`)
-  if (!object) return gone()
-  const type = object.httpMetadata?.contentType
-  if (type !== 'image/jpeg' && type !== 'image/png' && type !== 'image/webp') return gone()
-  // A cover's id changes whenever its picture does, so a browser may keep it for good.
-  const headers = new Headers({ ...INERT, 'Content-Type': type, 'Cache-Control': `private, max-age=${COVER_CACHE_S}, immutable`, ETag: object.httpEtag })
-  if (request.headers.get('If-None-Match') === object.httpEtag) return new Response(null, { status: 304, headers })
-  return new Response(object.body, { status: 200, headers })
+  const key = new Request(new URL(`/__shelf-cover/${coverId}`, request.url).toString())
+  let kept = await caches.default.match(key)
+  if (!kept) {
+    const object = await env.IMAGES.get(`shelf/${coverId}`)
+    if (!object) return gone()
+    const type = object.httpMetadata?.contentType
+    if (type !== 'image/jpeg' && type !== 'image/png' && type !== 'image/webp') return gone()
+    kept = new Response(object.body, { headers: { 'Content-Type': type, 'Cache-Control': `public, max-age=${EDGE_COVER_S}`, ETag: object.httpEtag } })
+    ctx.waitUntil(caches.default.put(key, kept.clone()))
+  }
+  // Built afresh: the visitor's browser may keep it, but no shared cache may.
+  const etag = kept.headers.get('ETag') ?? ''
+  const headers = new Headers({ ...INERT, 'Content-Type': kept.headers.get('Content-Type') ?? '', 'Cache-Control': `private, max-age=${COVER_CACHE_S}, immutable`, ETag: etag })
+  if (etag && request.headers.get('If-None-Match') === etag) return new Response(null, { status: 304, headers })
+  return new Response(kept.body, { status: 200, headers })
 }
 
 // ---------- Trent: editing ----------

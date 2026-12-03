@@ -207,7 +207,7 @@ export default {
       if (owner && (await switchedOffFor(env, user)).has(owner)) return switchedOffResponse()
       if (pathname === '/api/photos' || pathname.startsWith('/api/photos/')) return photos(request, env, ctx, user)
       if (pathname === '/api/wishlist' || pathname.startsWith('/api/wishlist/')) return wishlist(request, env, user)
-      if (/^\/api\/shelf(-admin)?(\/|$)/.test(pathname)) return shelf(request, env, user)
+      if (/^\/api\/shelf(-admin)?(\/|$)/.test(pathname)) return shelf(request, env, ctx, user)
       if (pathname === '/api/arcade' || pathname.startsWith('/api/arcade/')) return arcade(request, env, user)
       if (pathname === '/api/desk') return record(request, env, ctx, user)
       if (pathname === '/api/desk/report') return report(request, env, user)

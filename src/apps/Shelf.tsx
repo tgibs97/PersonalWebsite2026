@@ -3,6 +3,7 @@ import { Spinner } from '../os/Spinner'
 import { useCurrentUser } from '../os/session'
 import { useWindows } from '../os/windows'
 import { Case, coverUrl, depthRatio, isCriterion, modelFor, type Fit, type Kind } from './shelf/cases'
+import { fetchReviews, Review, Stars, type Reviews } from './shelf/review'
 import { Spine, spineWidth } from './shelf/spines'
 import '../styles/shelf.css'
 
@@ -35,10 +36,12 @@ interface Item {
   sideColor: string
   /** When it was added, in ms. */
   added: number
+  /** Trent's Letterboxd score, 0.5 to 5 (a box set's is the average of its rated titles), or null. */
+  score: number | null
 }
 
 type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready'; items: Item[] }
-type Sort = 'title' | 'newest' | 'oldest' | 'added'
+type Sort = 'title' | 'newest' | 'oldest' | 'added' | 'best' | 'worst'
 /** Fronts of the cases, or spines as they stand on a real shelf. */
 type View = 'covers' | 'spines'
 
@@ -83,6 +86,9 @@ const matches = (item: Item, words: string[]) => {
     .toLowerCase()
   return words.every((w) => haystack.includes(w))
 }
+
+/** "4.5 stars", or for a box set "average 3.8 stars". */
+const scoreLabel = (item: Item) => (item.score === null ? '' : `${item.boxset ? 'average ' : ''}${Math.round(item.score * 10) / 10} stars`)
 
 /** "box set of 5", or nothing for an ordinary item. */
 const setLabel = (item: Item) => (!item.boxset ? '' : item.contents.length > 1 ? `box set of ${item.contents.length}` : 'box set')
@@ -153,6 +159,9 @@ export function Shelf() {
   const platformNow = platforms.includes(platform) ? platform : ''
   const genreNow = genres.includes(genre) ? genre : ''
 
+  // Sorting by score shows only what has one.
+  const byScore = sort === 'best' || sort === 'worst'
+
   const shown = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
     const list = ofKind.filter(
@@ -160,28 +169,34 @@ export function Shelf() {
         (!platformNow || i.platform === platformNow) &&
         (!genreNow || genresOf(i).includes(genreNow)) &&
         (!steel || /steel/i.test(i.edition)) &&
+        (!byScore || i.score !== null) &&
         matches(i, words),
     )
     const byTitle = (a: Item, b: Item) => sortKey(a.title).localeCompare(sortKey(b.title))
+    if (byScore) {
+      const way = sort === 'best' ? -1 : 1
+      return list.sort((a, b) => way * ((a.score ?? 0) - (b.score ?? 0)) || byTitle(a, b))
+    }
     return list.sort(
       sort === 'newest' ? (a, b) => (b.year ?? 0) - (a.year ?? 0) || byTitle(a, b) : sort === 'oldest' ? (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || byTitle(a, b) : sort === 'added' ? (a, b) => b.added - a.added : byTitle,
     )
-  }, [ofKind, query, platformNow, genreNow, steel, sort])
+  }, [ofKind, query, platformNow, genreNow, steel, sort, byScore])
 
   const filtering = query.trim() !== '' || kind !== 'all' || platformNow !== '' || genreNow !== '' || steel
 
   // The shelves hold as many cases as fit across, so how wide the window is decides where each row ends.
-  const cabinet = useRef<HTMLDivElement>(null)
+  // (The cabinet goes away when nothing matches and comes back as a new element, so it is watched each time it appears.)
+  const [cabinet, setCabinet] = useState<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
-  const ready = load.state === 'ready' && items.length > 0
   useLayoutEffect(() => {
-    const el = cabinet.current
-    if (!el) return
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)))
-    observer.observe(el)
-    setWidth(el.clientWidth)
+    if (!cabinet) return
+    // A width of nothing (taken off the page, or hidden) says nothing about how many cases fit.
+    const measure = (w: number) => w > 0 && setWidth(Math.floor(w))
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
+    observer.observe(cabinet)
+    measure(cabinet.clientWidth)
     return () => observer.disconnect()
-  }, [ready])
+  }, [cabinet])
 
   const spines = view === 'spines'
   const height = spines ? spineShelf(width) : caseHeight(width)
@@ -285,6 +300,8 @@ export function Shelf() {
                 <option value="newest">Year, newest first</option>
                 <option value="oldest">Year, oldest first</option>
                 <option value="added">Recently added</option>
+                <option value="best">Letterboxd, high to low</option>
+                <option value="worst">Letterboxd, low to high</option>
               </select>
             </label>
           </div>
@@ -303,9 +320,11 @@ export function Shelf() {
                 )}
               </p>
             ) : shown.length === 0 ? (
-              <p className="sh-note">Nothing on the shelf matches that. Try different words, or clear a filter.</p>
+              <p className="sh-note">
+                {byScore ? 'Nothing here with a Letterboxd score matches that. Try another sort, or clear a filter.' : 'Nothing on the shelf matches that. Try different words, or clear a filter.'}
+              </p>
             ) : (
-              <div className={`sh-cabinet${spines ? ' spines' : ''}`} ref={cabinet} style={{ '--case-h': `${height}px` } as CSSProperties}>
+              <div className={`sh-cabinet${spines ? ' spines' : ''}`} ref={setCabinet} style={{ '--case-h': `${height}px` } as CSSProperties}>
                 {rows.map((row, r) => (
                   <div className="sh-row" key={r}>
                     <div className="sh-books">
@@ -314,8 +333,8 @@ export function Shelf() {
                           key={item.id}
                           className="sh-item"
                           onClick={() => setOpen(item)}
-                          title={[item.title, item.platform, setLabel(item)].filter(Boolean).join(' · ')}
-                          aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : '', setLabel(item)].filter(Boolean).join(', ')}
+                          title={[item.title, item.platform, setLabel(item), byScore ? scoreLabel(item) : ''].filter(Boolean).join(' · ')}
+                          aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : '', setLabel(item), byScore ? scoreLabel(item) : ''].filter(Boolean).join(', ')}
                         >
                           {spines ? (
                             <Spine model={modelOf(item)} platform={item.platform} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} shelf={height} box={boxOf(item)} min={spineMin} max={spineMax} />
@@ -334,7 +353,8 @@ export function Shelf() {
 
           <div className="sh-status" role="status">
             <span>
-              {filtering ? `${shown.length} of ${items.length} items` : items.length === 1 ? '1 item' : `${items.length} items`}
+              {filtering || byScore ? `${shown.length} of ${items.length} items` : items.length === 1 ? '1 item' : `${items.length} items`}
+              {byScore && ' (only those with a Letterboxd score)'}
             </span>
             {user?.admin && (
               <button className="xp-button sh-small" onClick={() => openWindow('shelf-manager')}>
@@ -357,6 +377,21 @@ function Details({ item, onClose }: { item: Item; onClose: () => void }) {
   // A thick box set is shown a little smaller if that is what it takes to fit across the card.
   const across = Math.min(window.innerWidth, 520) - 56
   const caseTall = item.boxset ? Math.min(230, Math.floor(across / (modelOf(item).ratio + depthRatio(item.contents.length)))) : 230
+
+  // Trent's Letterboxd score and review (films only). In a box set, each title has its own; one at a time is opened.
+  const isFilm = item.kind === 'film'
+  const [reviews, setReviews] = useState<Reviews | 'loading' | 'error' | null>(isFilm ? 'loading' : null)
+  const [picked, setPicked] = useState<number | null>(null)
+  const load = useCallback(async () => {
+    setReviews('loading')
+    setReviews((await fetchReviews(item.id)) ?? 'error')
+  }, [item.id])
+  useEffect(() => {
+    if (isFilm) void load()
+  }, [isFilm, load])
+  const got = typeof reviews === 'object' ? reviews : null
+  const single = got && !item.boxset ? got : null
+  const chosen = got && item.boxset && picked !== null ? got.contents[picked] : null
   const facts: [string, string][] = [
     ['Type', item.kind === 'game' ? 'Video game' : 'Film'],
     [item.kind === 'game' ? 'Platform' : 'Format', item.platform],
@@ -405,13 +440,41 @@ function Details({ item, onClose }: { item: Item; onClose: () => void }) {
               <div className="sh-set">
                 <b>In this set</b>
                 <ol>
-                  {item.contents.map((name, i) => (
-                    <li key={i}>{name}</li>
-                  ))}
+                  {item.contents.map((name, i) => {
+                    const mine = got?.contents[i]
+                    return (
+                      <li key={i}>
+                        {mine ? (
+                          <button type="button" className="sh-title" aria-expanded={picked === i} onClick={() => setPicked(picked === i ? null : i)}>
+                            <span>{name}</span> <Stars rating={mine.rating} />
+                          </button>
+                        ) : (
+                          name
+                        )}
+                      </li>
+                    )
+                  })}
                 </ol>
               </div>
             )}
             {item.notes && <p className="sh-notes">{item.notes}</p>}
+          </div>
+          {reviews === 'loading' && (
+            <div className="sh-review">
+              <Spinner label="Looking for Trent’s review…" />
+            </div>
+          )}
+          {reviews === 'error' && (
+            <p className="sh-review">
+              Trent’s review couldn’t be loaded.{' '}
+              <button type="button" className="xp-button sh-small" onClick={() => void load()}>
+                Try again
+              </button>
+            </p>
+          )}
+          {single && (single.film || single.link) && <Review film={single.film} link={single.link} />}
+          {chosen && <Review key={picked} film={chosen} link={chosen.url} heading={`Trent on ${chosen.name}`} />}
+          <div className="sh-actions">
             <button className="xp-button sh-small sh-close" onClick={onClose}>
               Close
             </button>

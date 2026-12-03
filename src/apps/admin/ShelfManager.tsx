@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { shrinkPicture } from '../../os/shrinkPicture'
 import { Spinner } from '../../os/Spinner'
 import { Case, coverUrl, editionsFor, isCriterion, modelFor, platformsFor, sideColorFor, type Fit, type Kind } from '../shelf/cases'
+import { fetchReviews, Stars, type Reviews } from '../shelf/review'
+import { LetterboxdPanel } from './LetterboxdPanel'
 import css from '../../styles/shelf-manager.css?inline'
 
 /*
@@ -28,6 +30,7 @@ interface Item {
   boxset: boolean
   contents: string[]
   sideColor: string
+  letterboxdUrl: string
 }
 
 /** What is inside one TMDB collection, for filling in a box set. */
@@ -84,7 +87,8 @@ async function call(method: string, path: string, body?: unknown): Promise<Calle
 
 const errorOf = (r: Called, fallback: string) => (typeof r.data.error === 'string' ? r.data.error : fallback)
 
-type Selection = string | 'new' | null
+/** An item's id, 'new' for a new one, 'letterboxd' for the Letterboxd page, or nothing. */
+type Selection = string | 'new' | 'letterboxd' | null
 
 /** What a new item starts with: the same kind, platform and edition as the one before, so a run of similar items is quick to enter. */
 interface Preset {
@@ -120,7 +124,7 @@ export function ShelfManager() {
   )
   const current = selected && selected !== 'new' ? items.find((i) => i.id === selected) ?? null : null
   // If the selected item vanished (deleted elsewhere), fall back to nothing.
-  const effective: Selection = selected === 'new' ? 'new' : current ? current.id : null
+  const effective: Selection = selected === 'new' || selected === 'letterboxd' ? selected : current ? current.id : null
 
   function choose(next: Selection) {
     if (next === effective && next !== 'new') return
@@ -181,13 +185,20 @@ export function ShelfManager() {
                   </button>
                 ))}
               </div>
-              <div className="sm-count">{filter.trim() ? `${shown.length} of ${items.length}` : items.length === 1 ? '1 item' : `${items.length} items`}</div>
+              <div className="sm-count">
+                <span>{filter.trim() ? `${shown.length} of ${items.length}` : items.length === 1 ? '1 item' : `${items.length} items`}</span>
+                <button type="button" className="sm-link" onClick={() => choose('letterboxd')}>
+                  Letterboxd reviews…
+                </button>
+              </div>
             </div>
 
             {effective === null ? (
               <div className="sm-editor">
                 <p className="sm-note">Pick an item to change it, or add a new one.</p>
               </div>
+            ) : effective === 'letterboxd' ? (
+              <LetterboxdPanel />
             ) : (
               <Editor
                 key={effective === 'new' ? `new-${preset.kind}-${preset.platform}-${preset.edition}-${items.length}` : effective}
@@ -235,12 +246,14 @@ interface Draft {
   contents: string
   /** '' = the usual colour for the format. */
   sideColor: string
+  /** The film on Letterboxd, or '' to match by title and year. */
+  letterboxdUrl: string
 }
 
 const draftOf = (item: Item | null, preset: Preset): Draft =>
   item
-    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art, fit: item.fit, posX: item.posX, posY: item.posY, zoom: item.zoom, boxset: item.boxset, contents: item.contents.join('\n'), sideColor: item.sideColor }
-    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box', fit: 'cover', posX: 50, posY: 0, zoom: 100, boxset: false, contents: '', sideColor: '' }
+    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art, fit: item.fit, posX: item.posX, posY: item.posY, zoom: item.zoom, boxset: item.boxset, contents: item.contents.join('\n'), sideColor: item.sideColor, letterboxdUrl: item.letterboxdUrl }
+    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box', fit: 'cover', posX: 50, posY: 0, zoom: 100, boxset: false, contents: '', sideColor: '', letterboxdUrl: '' }
 
 function Editor({
   item,
@@ -325,6 +338,8 @@ function Editor({
       boxset: draft.boxset,
       contents: titles.slice(0, MAX_CONTENTS),
       sideColor: draft.sideColor,
+      // A box set's titles are matched one by one, and games aren't on Letterboxd.
+      letterboxdUrl: draft.kind === 'film' && !draft.boxset ? draft.letterboxdUrl.trim() : '',
       ...(cover && 'source' in cover ? { cover: { source: cover.source, ref: cover.ref } } : dropCover ? { cover: null } : {}),
     }
     const r = item ? await call('PUT', `/items/${item.id}`, body) : await call('POST', '/items', body)
@@ -333,6 +348,9 @@ function Editor({
       return setMessage(errorOf(r, 'That did not save. Try again.'))
     }
     const id = item ? item.id : String(r.data.id)
+    // The site tidies a link (adds https:// and so on): show it as it was kept, so it doesn’t look unsaved.
+    const kept = r.data.letterboxdUrl
+    if (typeof kept === 'string') setDraft((d) => ({ ...d, letterboxdUrl: kept }))
     // The person's own picture goes up once the item exists.
     if (cover && 'file' in cover) {
       const up = await call('POST', `/items/${id}/cover`, cover.file)
@@ -460,6 +478,30 @@ function Editor({
         </label>
       </div>
 
+      {draft.kind === 'film' &&
+        (draft.boxset ? (
+          <p className="sm-lb-hint">
+            Each title in the set shows your own Letterboxd score on its card, matched by name. If two films share a name, add the year in brackets,
+            like Dune (2021).
+          </p>
+        ) : (
+          <div className="sm-section">
+            <label className="sm-field">
+              <span>Letterboxd link</span>
+              <input
+                type="text"
+                inputMode="url"
+                value={draft.letterboxdUrl}
+                maxLength={200}
+                onChange={(e) => set({ letterboxdUrl: e.target.value })}
+                placeholder="https://letterboxd.com/tgibs97/film/godzilla-minus-one/"
+                spellCheck={false}
+              />
+            </label>
+            <LetterboxdMatch item={item} dirty={dirty} />
+          </div>
+        ))}
+
       <label className="sm-field">
         <span>Notes</span>
         <textarea value={draft.notes} maxLength={1000} onChange={(e) => set({ notes: e.target.value })} placeholder="Anything worth remembering" />
@@ -571,6 +613,37 @@ function Editor({
           ))}
       </div>
     </div>
+  )
+}
+
+/** Says which of Trent's Letterboxd entries a saved film is showing, so a wrong or missing match can be seen. */
+function LetterboxdMatch({ item, dirty }: { item: Item | null; dirty: boolean }) {
+  const [found, setFound] = useState<Reviews | 'loading' | 'error'>('loading')
+  // Asked again whenever something the match goes by has been saved.
+  const asked = item ? `${item.id}|${item.title}|${item.year}|${item.letterboxdUrl}` : ''
+  const id = item?.id
+  useEffect(() => {
+    if (!id) return
+    let stale = false
+    setFound('loading')
+    void fetchReviews(id).then((r) => !stale && setFound(r ?? 'error'))
+    return () => {
+      stale = true
+    }
+  }, [id, asked])
+
+  const note = (text: ReactNode) => <small className="sm-lb-match">{text}</small>
+  if (!item || item.kind !== 'film' || item.boxset) return note('Leave the link empty to match by title and year. You’ll see the match here once it’s saved.')
+  if (dirty) return note('Save to check the match.')
+  if (found === 'loading') return <Spinner label="Looking for your entry…" />
+  if (found === 'error') return note('The match couldn’t be checked just now.')
+  const film = found.film
+  if (!film) return note('No Letterboxd entry of yours was found for this film.')
+  return note(
+    <>
+      Found {film.name}
+      {film.year ? ` (${film.year})` : ''} <Stars rating={film.rating} /> {film.review ? 'with your review.' : 'score only.'}
+    </>,
   )
 }
 

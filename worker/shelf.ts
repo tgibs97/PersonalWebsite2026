@@ -1,4 +1,5 @@
 import { json, readJson, readLimited } from './http'
+import { letterboxdAdmin, refreshFeedIfStale, reviewsFor, scoresFor } from './letterboxd'
 import { fetchCover, filmCollection, filmPosters, searchFilms, searchGames, SourceError } from './shelf-sources'
 import { cleanQuery, isKind, LIMITS, parseShelfItem, type CoverSource } from './shelf-validate'
 import { isAdmin, type UserId } from './users'
@@ -11,6 +12,7 @@ import { isUuid, sniffImage } from './wishlist-validate'
  *   /api/shelf              what everyone who is logged on can see (Guests too): the list, and the cover pictures.
  *     GET /                   every item
  *     GET /covers/<id>        a cover picture
+ *     GET /reviews/<id>       Trent's Letterboxd score and review for one item (letterboxd.ts)
  *
  *   /api/shelf-admin        the Shelf Manager, for Trent only. (A separate prefix, so the Control Panel can switch
  *                           the Shelf and the Manager off independently.)
@@ -22,6 +24,9 @@ import { isUuid, sniffImage } from './wishlist-validate'
  *     GET    /lookup?kind=film|game&q=    search TMDB (films) or IGDB (games) for box art
  *     GET    /lookup/posters?id=          the posters TMDB has for one film, show, season or collection
  *     GET    /lookup/collection?id=       what is in one TMDB collection (for a box set)
+ *     GET    /letterboxd                  how many reviews are held, and when they last came in
+ *     POST   /letterboxd/import           part of Trent's Letterboxd export   { replace, films }
+ *     POST   /letterboxd/feed             read the diary feed now
  *
  * "cover" is never a web address: it names a picture on TMDB or IGDB ({ source, ref }), and the Worker builds the
  * address itself (see shelf-sources.ts), downloads the picture and keeps its own copy in R2.
@@ -57,6 +62,7 @@ interface Row {
   side_color: string
   zoom: number
   created_at: number
+  letterboxd_url: string
 }
 
 /** The stored list of what is in a box set. */
@@ -87,17 +93,18 @@ const toItem = (r: Row) => ({
   contents: titlesOf(r.contents),
   sideColor: r.side_color,
   zoom: r.zoom,
+  letterboxdUrl: r.letterboxd_url,
   added: r.created_at,
 })
 
 const gone = () => json({ ok: false }, 404)
 
-export async function shelf(request: Request, env: Env, user: UserId): Promise<Response> {
-  const response = await route(request, env, user)
+export async function shelf(request: Request, env: Env, ctx: ExecutionContext, user: UserId): Promise<Response> {
+  const response = await route(request, env, ctx, user)
   return request.method === 'HEAD' ? new Response(null, response) : response
 }
 
-async function route(request: Request, env: Env, user: UserId): Promise<Response> {
+async function route(request: Request, env: Env, ctx: ExecutionContext, user: UserId): Promise<Response> {
   const url = new URL(request.url)
   const method = request.method === 'HEAD' ? 'GET' : request.method
   const admin = url.pathname === '/api/shelf-admin' || url.pathname.startsWith('/api/shelf-admin/')
@@ -111,8 +118,13 @@ async function route(request: Request, env: Env, user: UserId): Promise<Response
   try {
     if (!admin) {
       if (method !== 'GET') return json({ ok: false }, 405)
-      if (parts.length === 0) return await list(env)
+      if (parts.length === 0) {
+        // Someone is looking at the shelf: a good moment to see, in the background, whether there are new reviews.
+        ctx.waitUntil(refreshFeedIfStale(env))
+        return await list(env, true)
+      }
       if (parts[0] === 'covers' && parts.length === 2) return await serveCover(request, env, parts[1])
+      if (parts[0] === 'reviews' && parts.length === 2 && isUuid(parts[1])) return (await reviewsFor(env, parts[1])) ?? gone()
       return gone()
     }
 
@@ -131,6 +143,7 @@ async function route(request: Request, env: Env, user: UserId): Promise<Response
       if (method === 'DELETE') return await deleteItem(env, id)
     }
     if (a === 'items' && isUuid(id) && b === 'cover' && parts.length === 3 && method === 'POST') return await uploadCover(request, env, id)
+    if (a === 'letterboxd' && b === undefined) return (await letterboxdAdmin(request, env, method, id)) ?? gone()
     if (a === 'lookup' && id === undefined && method === 'GET') return await lookup(env, url)
     if (a === 'lookup' && id === 'posters' && parts.length === 2 && method === 'GET') return await posters(env, url)
     if (a === 'lookup' && id === 'collection' && parts.length === 2 && method === 'GET') return await collection(env, url)
@@ -145,9 +158,13 @@ async function route(request: Request, env: Env, user: UserId): Promise<Response
 
 // ---------- Reading ----------
 
-async function list(env: Env): Promise<Response> {
+/** Every item. The Shelf also gets each one's Letterboxd score, to sort by (the manager has no use for it). */
+async function list(env: Env, scored = false): Promise<Response> {
   const { results } = await env.DB.prepare('SELECT * FROM shelf_items ORDER BY title COLLATE NOCASE').all<Row>()
-  return json({ ok: true, items: results.map(toItem) })
+  const items = results.map(toItem)
+  if (!scored) return json({ ok: true, items })
+  const scores = await scoresFor(env, items)
+  return json({ ok: true, items: items.map((item) => ({ ...item, score: scores.get(item.id) ?? null })) })
 }
 
 async function serveCover(request: Request, env: Env, coverId: string): Promise<Response> {
@@ -188,10 +205,10 @@ async function createItem(request: Request, env: Env): Promise<Response> {
   const now = Date.now()
   try {
     await env.DB.prepare(
-      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?10, ?10)`,
+      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, letterboxd_url, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?10, ?10)`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art, i.fit ?? 'cover', i.posX ?? 50, i.posY ?? 0, i.boxset ? 1 : 0, JSON.stringify(i.contents ?? []), i.sideColor ?? '', i.zoom ?? 100)
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art, i.fit ?? 'cover', i.posX ?? 50, i.posY ?? 0, i.boxset ? 1 : 0, JSON.stringify(i.contents ?? []), i.sideColor ?? '', i.zoom ?? 100, i.letterboxdUrl ?? '')
       .run()
   } catch (err) {
     await dropCover(env, cover)
@@ -203,9 +220,9 @@ async function createItem(request: Request, env: Env): Promise<Response> {
 async function updateItem(request: Request, env: Env, id: string): Promise<Response> {
   const parsed = parseShelfItem(await readJson(request, LIMITS.jsonBytes))
   if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
-  const existing = await env.DB.prepare('SELECT cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom FROM shelf_items WHERE id = ?')
+  const existing = await env.DB.prepare('SELECT cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, letterboxd_url FROM shelf_items WHERE id = ?')
     .bind(id)
-    .first<{ cover: string | null; art: string; fit: string; pos_x: number; pos_y: number; boxset: number; contents: string; side_color: string; zoom: number }>()
+    .first<{ cover: string | null; art: string; fit: string; pos_x: number; pos_y: number; boxset: number; contents: string; side_color: string; zoom: number; letterboxd_url: string }>()
   if (!existing) return gone()
 
   const i = parsed.value
@@ -222,18 +239,19 @@ async function updateItem(request: Request, env: Env, id: string): Promise<Respo
   const boxset = i.boxset === undefined ? existing.boxset : i.boxset ? 1 : 0
   const contents = i.contents === undefined ? existing.contents : JSON.stringify(i.contents)
   const sideColor = i.sideColor ?? existing.side_color
+  const letterboxdUrl = i.letterboxdUrl ?? existing.letterboxd_url
   try {
     await env.DB.prepare(
-      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, fit = ?12, pos_x = ?13, pos_y = ?14, boxset = ?15, contents = ?16, side_color = ?17, zoom = ?18, updated_at = ?10 WHERE id = ?1`,
+      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, fit = ?12, pos_x = ?13, pos_y = ?14, boxset = ?15, contents = ?16, side_color = ?17, zoom = ?18, letterboxd_url = ?19, updated_at = ?10 WHERE id = ?1`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art, fit, posX, posY, boxset, contents, sideColor, zoom)
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art, fit, posX, posY, boxset, contents, sideColor, zoom, letterboxdUrl)
       .run()
   } catch (err) {
     if (cover !== existing.cover) await dropCover(env, cover)
     throw err
   }
   if (cover !== existing.cover) await dropCover(env, existing.cover)
-  return json({ ok: true, cover, art, fit, posX, posY, zoom, boxset: boxset === 1, contents: titlesOf(contents), sideColor })
+  return json({ ok: true, cover, art, fit, posX, posY, zoom, boxset: boxset === 1, contents: titlesOf(contents), sideColor, letterboxdUrl })
 }
 
 async function deleteItem(env: Env, id: string): Promise<Response> {

@@ -285,9 +285,87 @@
   -webkit-user-select: text;
 }
 
+/* Under the case and the facts, the whole width of the card. */
+.sh-review,
+.sh-actions {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.sh-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .sh-close {
-  margin-top: 14px;
   min-width: 75px;
+}
+
+/* ---------- Trent's Letterboxd score and review ---------- */
+
+.sh-review-box {
+  padding: 8px 10px 10px;
+  border: 1px solid #d0d0bf;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.sh-review-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  color: #0b3a9e;
+  font: 700 13px var(--font-title);
+}
+
+.sh-stars {
+  color: #00933c;
+  font-size: 13px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+.sh-review-text {
+  margin: 6px 0 0;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sh-review-box .sh-spoil {
+  display: block;
+  margin-top: 8px;
+}
+
+.sh-review-link {
+  display: block;
+  width: fit-content;
+  margin-top: 8px;
+  color: #0b3a9e;
+}
+
+/* A title in a box set that has a score: the whole line opens its review. */
+.sh-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.sh-title > span:first-child {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sh-title[aria-expanded='true'] {
+  font-weight: 700;
 }
 
 /* ---------- Small screens and touch (the two rules are explained in luna.css) ---------- */
@@ -315,6 +393,11 @@
     max-width: 120px;
   }
 
+  /* The sort has a line to itself, and its choices must be readable in full. */
+  .sh-sort select {
+    max-width: 240px;
+  }
+
   .sh-props-body {
     flex-direction: column;
     flex-wrap: nowrap;
@@ -322,13 +405,19 @@
     align-items: center;
   }
 
-  .sh-facts {
+  .sh-facts,
+  .sh-review,
+  .sh-actions {
     flex: none;
     width: 100%;
   }
 }
 
 @media (pointer: coarse) {
+  .sh-title {
+    padding-block: 5px;
+  }
+
   .sh-kind {
     padding: 6px 13px;
   }

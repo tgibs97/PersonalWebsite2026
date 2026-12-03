@@ -1,3 +1,4 @@
+import { cleanLetterboxdUrl } from './letterboxd-match'
 import { cleanText } from './wishlist-validate'
 
 /*
@@ -69,6 +70,8 @@ export interface ShelfInput {
   sideColor: string | undefined
   /** How far the picture is zoomed in, percent. undefined = keep (or not at all, for a new picture). */
   zoom: number | undefined
+  /** The film on Letterboxd, as a link, or '' to match it by title and year. undefined = keep. */
+  letterboxdUrl: string | undefined
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -135,7 +138,15 @@ export function parseShelfItem(body: unknown): Parsed<ShelfInput> {
     return fail(`Zoom is a whole number from ${LIMITS.zoom.min} to ${LIMITS.zoom.max}.`)
   }
 
-  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art, fit: b.fit, posX, posY, boxset: b.boxset, contents, sideColor, zoom } }
+  let letterboxdUrl: string | undefined
+  if (b.letterboxdUrl !== undefined) {
+    const link = cleanLetterboxdUrl(b.letterboxdUrl)
+    if (link === null) return fail('That isn\u2019t a Letterboxd film link. One looks like https://letterboxd.com/film/godzilla-minus-one/')
+    // Only films are on Letterboxd.
+    letterboxdUrl = b.kind === 'film' ? link : ''
+  }
+
+  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art, fit: b.fit, posX, posY, boxset: b.boxset, contents, sideColor, zoom, letterboxdUrl } }
 }
 
 /** What a search for box art may ask for: a short piece of text. */

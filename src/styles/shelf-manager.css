@@ -141,11 +141,55 @@
 }
 
 .sm-count {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   flex: none;
   padding: 3px 8px;
   border-top: 1px solid #c5c2b2;
   background: var(--xp-beige);
   color: #333;
+}
+
+/* The link-looking button on the white of a light bar. */
+.sm-count .sm-link {
+  color: #0b3a9e;
+}
+
+/* ---------- Letterboxd ---------- */
+
+.sm-lb h3 {
+  margin: 0;
+  color: #0b3a9e;
+  font: 700 14px var(--font-title);
+}
+
+.sm-lb p,
+.sm-lb ul {
+  margin: 0;
+}
+
+.sm-lb ul {
+  padding-left: 18px;
+}
+
+.sm-lb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sm-done {
+  color: #1d6b1d;
+}
+
+.sm-lb-hint {
+  margin: 0;
+  color: #444;
+}
+
+.sm-lb-match {
+  color: #444;
 }
 
 /* ---------- The editor ---------- */

@@ -1,0 +1,292 @@
+/*
+ * Spine view (src/apps/shelf/spines.tsx). The plastic and strip colours come from the same per-model rules as the cases
+ * (.cs-<model> in cases.css); --insert and --ink are set on each spine.
+ */
+
+.sp {
+  flex: none;
+  display: flex;
+  padding: 2px 1.5px 1.5px;
+  border-radius: 2px;
+  background:
+    linear-gradient(to bottom, rgb(255 255 255 / 20%), rgb(255 255 255 / 0%) 14%, rgb(0 0 0 / 0%) 70%, rgb(0 0 0 / 16%)),
+    var(--plastic);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 16%),
+    1px 2px 4px rgb(0 0 0 / 55%);
+}
+
+/* The paper insert, rounded off by a little shading across it. */
+.sp-insert {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 1px;
+  background:
+    linear-gradient(to right, rgb(0 0 0 / 26%), rgb(255 255 255 / 12%) 35%, rgb(255 255 255 / 0%) 62%, rgb(0 0 0 / 24%)),
+    var(--insert);
+  color: var(--ink);
+}
+
+.sp-cap {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 13%;
+  overflow: hidden;
+  background: var(--band);
+  color: var(--band-ink);
+  font: 700 7px / 1.1 var(--font-ui);
+  text-align: center;
+  text-transform: uppercase;
+}
+
+/* A Switch spine carries the little logo: two joy-con halves, as on the front of its case. */
+.cs-switch .sp-cap::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 24%;
+  background:
+    radial-gradient(circle at 27% 30%, var(--band) 0 13%, transparent 15%),
+    radial-gradient(circle at 73% 70%, var(--band) 0 13%, transparent 15%),
+    linear-gradient(90deg, transparent 46%, var(--band) 46% 54%, transparent 54%),
+    #fff;
+}
+
+.sp-s2 {
+  display: block;
+  width: calc(100% - 2px);
+  max-width: 24px;
+}
+
+/* On a steelbook's white badge the logo is red. */
+.sp-badge .sp-s2 {
+  width: 15px;
+  color: #c8102e;
+}
+
+.sp-title {
+  flex: 1;
+  min-height: 0;
+  margin: 4px 0;
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  /* Every mark turns with the line: left to itself, a ’ stands upright and reads as a dot. */
+  text-orientation: sideways;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-title);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.sp-title.long {
+  max-width: 100%;
+  white-space: normal;
+  letter-spacing: 0;
+}
+
+.sp-art {
+  position: relative;
+  flex: none;
+  align-self: stretch;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-top: 1px solid rgb(0 0 0 / 35%);
+}
+
+.sp-art img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.sp-crit {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+}
+
+.sp-format {
+  flex: none;
+  max-width: 100%;
+  margin-bottom: 4px;
+  overflow: hidden;
+  font: 700 6.5px / 1.15 var(--font-ui);
+  text-align: center;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+/* A box set is card, not a plastic case. */
+.sp.sp-box {
+  padding: 0;
+  background: none;
+}
+
+.sp-box .sp-crit {
+  margin-top: 6px;
+}
+
+/* A clear Criterion case. */
+.sp.cs-criterion {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 62%),
+    1px 2px 4px rgb(0 0 0 / 55%);
+}
+
+/*
+ * A steelbook's spine: the front and back of the tin curl round into two rounded halves, notched where they meet at top
+ * and bottom, with the printed panel set between them. The cover wraps round the halves (--art, once it has loaded).
+ */
+.sp.sp-steel {
+  position: relative;
+  display: block;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  filter: drop-shadow(1px 2px 3px rgb(0 0 0 / 55%));
+}
+
+.sp-shell {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  background:
+    linear-gradient(to right, rgb(0 0 0 / 45%), rgb(255 255 255 / 42%) 36%, rgb(255 255 255 / 4%) 58%, rgb(0 0 0 / 50%)),
+    var(--art, none) center / auto 100%,
+    var(--insert);
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 45%),
+    inset 0 -1px 1px rgb(0 0 0 / 40%);
+}
+
+/* The back of the tin is on the left and the front on the right, as when it stands on a shelf. */
+.sp-shell.back {
+  left: 0;
+  border-radius: 7px 5px 5px 7px / 8px 9px 9px 8px;
+  background-position:
+    0 0,
+    right center,
+    0 0;
+}
+
+.sp-shell.front {
+  right: 0;
+  border-radius: 5px 7px 7px 5px / 9px 8px 8px 9px;
+  background-position:
+    0 0,
+    left center,
+    0 0;
+}
+
+.sp-panel {
+  position: absolute;
+  top: 5%;
+  right: 13%;
+  bottom: 4.5%;
+  left: 13%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 2px;
+  background:
+    linear-gradient(to right, rgb(0 0 0 / 22%), rgb(255 255 255 / 14%) 30%, rgb(255 255 255 / 0%) 55%, rgb(0 0 0 / 28%)),
+    var(--insert);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 65%),
+    inset 1px 0 0 rgb(255 255 255 / 28%),
+    inset -1px 0 0 rgb(255 255 255 / 16%);
+}
+
+.sp-badge {
+  flex: none;
+  max-width: calc(100% - 3px);
+  margin-top: 3px;
+  padding: 1px;
+  border-radius: 1px;
+  background: #fff;
+  color: #111;
+  font: 800 5px / 1.05 var(--font-ui);
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.sp-name {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px 0;
+  overflow: hidden;
+}
+
+/* Turned to read downward: the name on the right, the rest to its left, both starting level. */
+.sp-words {
+  max-height: 100%;
+  writing-mode: vertical-rl;
+  text-orientation: sideways;
+  font-family: var(--font-title);
+  text-transform: uppercase;
+}
+
+.sp-main,
+.sp-rest {
+  display: block;
+  max-height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.05;
+}
+
+.sp-main {
+  font-weight: 800;
+}
+
+.sp-main.long {
+  white-space: normal;
+}
+
+.sp-rest {
+  font-weight: 400;
+  letter-spacing: 0.14em;
+}
+
+/* The round mark at the foot: a little of the cover. */
+.sp-emblem {
+  position: relative;
+  flex: none;
+  width: calc(100% - 5px);
+  aspect-ratio: 1;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 70%);
+}
+
+.sp-emblem img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

@@ -54,6 +54,12 @@
   margin-left: auto;
 }
 
+/* Covers / Spines, set a little apart from the Games / Films buttons. */
+.sh-view {
+  padding-left: 10px;
+  border-left: 1px solid #c5c2b2;
+}
+
 .sh-search {
   flex: 1 1 200px;
   min-width: 0;
@@ -144,6 +150,10 @@
   border-top: 1px solid #e3b57d;
   background: linear-gradient(to bottom, #c99a60, #a8733c 40%, #7f5128);
   box-shadow: 0 5px 8px rgb(0 0 0 / 45%);
+}
+
+.spines .sh-books {
+  gap: 2px;
 }
 
 .sh-item {

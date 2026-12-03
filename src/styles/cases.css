@@ -9,10 +9,15 @@
  * A case is its height (--case-h, set by whatever it sits in) times its ratio wide. Each model only sets colours, below.
  */
 
-.cs {
+/* Colours a model may change (spines use them too: spines.css). */
+.cs,
+.sp {
   --plastic: #17171b;
   --band: #444;
   --band-ink: #fff;
+}
+
+.cs {
   position: relative;
   flex: none;
   display: flex;
@@ -347,6 +352,7 @@
   flex: 1;
   min-height: 0;
   writing-mode: vertical-rl;
+  text-orientation: sideways;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

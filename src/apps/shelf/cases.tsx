@@ -100,7 +100,7 @@ export function caseOf(platform: string, edition: string): CaseModel {
 
 export const coverUrl = (coverId: string) => `/api/shelf/covers/${coverId}`
 
-const hueOf = (text: string) => [...text].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 360
+export const hueOf = (text: string) => [...text].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 360
 
 /** What a box set adds to a case: how many films it holds (thicker for more) and its side. */
 export interface Box {
@@ -126,7 +126,7 @@ const sideTitleSize = (title: string) =>
   title.length > LONG_TITLE ? Math.max(0.036, Math.min(0.056, 1.9 / title.length)) : Math.max(0.048, Math.min(0.072, 1.05 / Math.max(title.length, 1)))
 
 /** Criterion's "C": a thick ring with a wedge missing on the right. */
-function CriterionC({ x, y, r }: { x: number; y: number; r: number }) {
+export function CriterionC({ x, y, r }: { x: number; y: number; r: number }) {
   const around = 2 * Math.PI * r
   return <circle cx={x} cy={y} r={r} fill="none" stroke="currentColor" strokeWidth={r * 0.9} strokeDasharray={`${(around * 295) / 360} ${(around * 65) / 360}`} transform={`rotate(40 ${x} ${y})`} />
 }
@@ -178,7 +178,7 @@ const SIDE_COLORS: Record<string, string> = {
 export const sideColorFor = (model: CaseModel, chosen: string) => (/^#[0-9a-f]{6}$/i.test(chosen) ? chosen : (SIDE_COLORS[model.id] ?? '#2b2b30'))
 
 /** White or black lettering, whichever reads on that colour. */
-const inkOn = (color: string) => {
+export const inkOn = (color: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16))
   return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? '#111' : '#fff'
 }

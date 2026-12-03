@@ -3,11 +3,12 @@ import { Spinner } from '../os/Spinner'
 import { useCurrentUser } from '../os/session'
 import { useWindows } from '../os/windows'
 import { Case, coverUrl, depthRatio, isCriterion, modelFor, type Fit, type Kind } from './shelf/cases'
+import { Spine, spineWidth } from './shelf/spines'
 import '../styles/shelf.css'
 
 /*
  * The Shelf: the video games and films Trent owns, standing on wooden shelves, each in a model of its own case
- * (see ./shelf/cases.tsx). Anyone logged on can browse and search it. The Worker (worker/shelf.ts) sends the whole
+ * (see ./shelf/cases.tsx), seen either from the front or spine out (./shelf/spines.tsx). Anyone logged on can browse and search it. The Worker (worker/shelf.ts) sends the whole
  * list in one go, so searching and filtering happen here, instantly. Trent adds and edits items in the Shelf Manager.
  */
 
@@ -38,11 +39,27 @@ interface Item {
 
 type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready'; items: Item[] }
 type Sort = 'title' | 'newest' | 'oldest' | 'added'
+/** Fronts of the cases, or spines as they stand on a real shelf. */
+type View = 'covers' | 'spines'
+
+/** Which view was last chosen, on this device only. */
+const VIEW_KEY = 'tgos.shelf.view'
+const savedView = (): View => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'spines' ? 'spines' : 'covers'
+  } catch {
+    return 'covers'
+  }
+}
 
 const GAP = 12
+/** Spines stand almost touching. */
+const SPINE_GAP = 2
 /** The shelf's inner padding on each side, and the height of a case, which is smaller on a narrow window. */
 const SIDE = 14
 const caseHeight = (width: number) => (width > 0 && width < 480 ? 118 : 150)
+/** Spines stand taller than fronts, so their lettering can be read. */
+const spineShelf = (width: number) => (width > 0 && width < 480 ? 185 : 215)
 
 /** "The Matrix" sorts under M. */
 const sortKey = (title: string) => title.toLowerCase().replace(/^(the|a|an)\s+/, '')
@@ -72,6 +89,9 @@ const setLabel = (item: Item) => (!item.boxset ? '' : item.contents.length > 1 ?
 
 const modelOf = (item: Item) => modelFor(item.platform, item.edition, item.boxset)
 
+/** What a box set adds to its case or spine. */
+const boxOf = (item: Item) => (item.boxset ? { count: item.contents.length, color: item.sideColor, title: item.title, criterion: isCriterion(item.edition) } : undefined)
+
 /** How wide an item stands, for fitting a row: a box set has its side as well. */
 const widthOf = (item: Item, height: number) => Math.round(height * modelOf(item).ratio) + (item.boxset ? Math.round(height * depthRatio(item.contents.length)) : 0)
 
@@ -86,7 +106,7 @@ function ItemCase({ item, height }: { item: Item; height?: number }) {
       fit={item.fit}
       pos={{ x: item.posX, y: item.posY }}
       zoom={item.zoom}
-      box={item.boxset ? { count: item.contents.length, color: item.sideColor, title: item.title, criterion: isCriterion(item.edition) } : undefined}
+      box={boxOf(item)}
       year={item.year}
       height={height}
     />
@@ -102,6 +122,9 @@ export function Shelf() {
   const [steel, setSteel] = useState(false)
   const [sort, setSort] = useState<Sort>('title')
   const [open, setOpen] = useState<Item | null>(null)
+  const [view, setView] = useState<View>(savedView)
+  // On a touch screen a spine is kept wide enough to tap.
+  const [spineMin] = useState(() => (window.matchMedia('(pointer: coarse)').matches ? 30 : 0))
   const user = useCurrentUser()
   const { open: openWindow } = useWindows()
 
@@ -160,25 +183,35 @@ export function Shelf() {
     return () => observer.disconnect()
   }, [ready])
 
-  const height = caseHeight(width)
+  const spines = view === 'spines'
+  const height = spines ? spineShelf(width) : caseHeight(width)
+  const chooseView = (next: View) => {
+    setView(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      // Private windows may refuse; the choice just isn't remembered.
+    }
+  }
   const rows = useMemo(() => {
+    const gap = spines ? SPINE_GAP : GAP
     const room = Math.max(width - SIDE * 2, 1)
     const packed: Item[][] = []
     let row: Item[] = []
     let used = 0
     for (const item of shown) {
-      const w = widthOf(item, height)
-      if (row.length > 0 && used + GAP + w > room) {
+      const w = spines ? spineWidth(modelOf(item), height, boxOf(item), spineMin) : widthOf(item, height)
+      if (row.length > 0 && used + gap + w > room) {
         packed.push(row)
         row = []
         used = 0
       }
-      used += (row.length > 0 ? GAP : 0) + w
+      used += (row.length > 0 ? gap : 0) + w
       row.push(item)
     }
     if (row.length > 0) packed.push(row)
     return packed
-  }, [shown, width, height])
+  }, [shown, width, height, spines, spineMin])
 
   return (
     <div className="sh">
@@ -209,6 +242,13 @@ export function Shelf() {
               {(['all', 'game', 'film'] as const).map((k) => (
                 <button key={k} className="sh-kind" aria-pressed={kind === k} onClick={() => setKind(k)}>
                   {k === 'all' ? 'All' : k === 'game' ? 'Games' : 'Films & TV'}
+                </button>
+              ))}
+            </div>
+            <div className="sh-kinds sh-view" role="group" aria-label="View">
+              {(['covers', 'spines'] as const).map((v) => (
+                <button key={v} className="sh-kind" aria-pressed={view === v} onClick={() => chooseView(v)}>
+                  {v === 'covers' ? 'Covers' : 'Spines'}
                 </button>
               ))}
             </div>
@@ -263,7 +303,7 @@ export function Shelf() {
             ) : shown.length === 0 ? (
               <p className="sh-note">Nothing on the shelf matches that. Try different words, or clear a filter.</p>
             ) : (
-              <div className="sh-cabinet" ref={cabinet} style={{ '--case-h': `${height}px` } as CSSProperties}>
+              <div className={`sh-cabinet${spines ? ' spines' : ''}`} ref={cabinet} style={{ '--case-h': `${height}px` } as CSSProperties}>
                 {rows.map((row, r) => (
                   <div className="sh-row" key={r}>
                     <div className="sh-books">
@@ -275,7 +315,11 @@ export function Shelf() {
                           title={[item.title, item.platform, setLabel(item)].filter(Boolean).join(' · ')}
                           aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : '', setLabel(item)].filter(Boolean).join(', ')}
                         >
-                          <ItemCase item={item} />
+                          {spines ? (
+                            <Spine model={modelOf(item)} platform={item.platform} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} shelf={height} box={boxOf(item)} min={spineMin} />
+                          ) : (
+                            <ItemCase item={item} />
+                          )}
                         </button>
                       ))}
                     </div>

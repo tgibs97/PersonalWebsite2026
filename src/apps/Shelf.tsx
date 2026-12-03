@@ -3,6 +3,7 @@ import { Spinner } from '../os/Spinner'
 import { useCurrentUser } from '../os/session'
 import { useWindows } from '../os/windows'
 import { Case, coverUrl, depthRatio, isCriterion, modelFor, type Fit, type Kind } from './shelf/cases'
+import { arrivingLink, forgetArrivingLink, parseShelfLink } from './shelf/link'
 import { fetchReviews, Review, Stars, type Reviews } from './shelf/review'
 import { Spine, spineWidth } from './shelf/spines'
 import '../styles/shelf.css'
@@ -122,13 +123,15 @@ function ItemCase({ item, height }: { item: Item; height?: number }) {
 export function Shelf() {
   const [load, setLoad] = useState<Load>({ state: 'loading' })
   const [query, setQuery] = useState('')
-  const [kind, setKind] = useState<'all' | Kind>('all')
+  // A link such as /shelf#FilmsTV#Spines says how to start (see ./shelf/link.ts).
+  const [kind, setKind] = useState<'all' | Kind>(() => arrivingLink().kind ?? 'all')
   const [platform, setPlatform] = useState('')
   const [genre, setGenre] = useState('')
   const [steel, setSteel] = useState(false)
   const [sort, setSort] = useState<Sort>('title')
   const [open, setOpen] = useState<Item | null>(null)
-  const [view, setView] = useState<View>(savedView)
+  // A view that came from a link is not saved: the visitor's own choice is only changed by their buttons.
+  const [view, setView] = useState<View>(() => arrivingLink().view ?? savedView())
   // On a touch screen a spine is kept wide enough to tap.
   const [spineMin] = useState(() => (window.matchMedia('(pointer: coarse)').matches ? 30 : 0))
   const user = useCurrentUser()
@@ -148,6 +151,18 @@ export function Shelf() {
   useEffect(() => {
     void fetchItems()
   }, [fetchItems])
+
+  useEffect(() => {
+    forgetArrivingLink()
+    // Changing only the part after the # in the address bar doesn't reload the page, so it is listened for.
+    const follow = () => {
+      const link = parseShelfLink(window.location.hash)
+      if (link.kind) setKind(link.kind)
+      if (link.view) setView(link.view)
+    }
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [])
 
   const items = load.state === 'ready' ? load.items : []
 

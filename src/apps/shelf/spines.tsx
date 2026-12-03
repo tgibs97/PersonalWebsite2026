@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import { LoadingImage } from '../../os/Spinner'
-import { caseOf, CriterionC, depthRatio, hueOf, inkOn, sideColorFor, type Box, type CaseModel } from './cases'
+import { caseOf, CriterionC, hueOf, inkOn, sideColorFor, thickness, type Box, type CaseModel } from './cases'
 import '../../styles/spines.css'
 
 /*
@@ -46,12 +46,14 @@ function Switch2Logo() {
 /** How tall a model stands beside the others: a DVD-shaped case is 190 mm, a Blu-ray-sized one 171 mm, a 3DS 137 mm. */
 export const spineHeight = (model: CaseModel, shelf: number) => Math.round(shelf * (model.ratio === 0.71 ? 1 : model.ratio === 0.86 ? 0.74 : 0.9))
 
-/** How wide a spine is: a box set is as thick as its side. `min` keeps them wide enough for a finger. */
-export function spineWidth(model: CaseModel, shelf: number, box: Box | undefined, min: number) {
+/**
+ * How wide a spine is. `min` keeps a single one wide enough for a finger; a box set is so many of those wide
+ * (see `thickness`), but never wider than `max`, the shelf it stands on.
+ */
+export function spineWidth(model: CaseModel, shelf: number, box: Box | undefined, min: number, max = Infinity) {
   const share = model.id === 'steelbook' ? 0.13 : model.id.startsWith('switch') ? 0.1 : 0.115
-  const usual = Math.round(shelf * share)
-  const width = box ? Math.max(usual, Math.round(spineHeight(model, shelf) * depthRatio(box.count))) : usual
-  return Math.max(width, min)
+  const single = Math.max(Math.round(shelf * share), min)
+  return box ? Math.min(Math.round(single * thickness(box.count)), max) : single
 }
 
 /** Colours already worked out, by picture address, so scrolling or re-sorting doesn't start over. */
@@ -108,12 +110,14 @@ interface SpineProps {
   box?: Box
   /** The narrowest it may be, in px. */
   min?: number
+  /** The widest, in px (a very large box set on a small screen). */
+  max?: number
 }
 
-export function Spine({ model, platform, title, cover, shelf, box, min = 0 }: SpineProps) {
+export function Spine({ model, platform, title, cover, shelf, box, min = 0, max }: SpineProps) {
   const [sampled, setSampled] = useState<{ cover: string; colour: string } | null>(null)
   const height = spineHeight(model, shelf)
-  const width = spineWidth(model, shelf, box, min)
+  const width = spineWidth(model, shelf, box, min, max)
   const picture = !box && cover ? cover : null
 
   // A box set's side is the colour chosen for it. Otherwise the cover's colour; with no cover, one from the title.

@@ -219,6 +219,9 @@
 
 .sh-props-body {
   display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  justify-content: center;
   gap: 18px;
   padding: 16px;
   overflow: auto;
@@ -226,7 +229,7 @@
 }
 
 .sh-facts {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -314,10 +317,13 @@
 
   .sh-props-body {
     flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
     align-items: center;
   }
 
   .sh-facts {
+    flex: none;
     width: 100%;
   }
 }

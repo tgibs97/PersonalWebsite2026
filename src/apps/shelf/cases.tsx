@@ -112,8 +112,11 @@ export interface Box {
   criterion?: boolean
 }
 
-/** How thick a box set is, as a share of its height. With nothing listed yet it counts as three films. */
-export const depthRatio = (count: number) => Math.min(0.34, 0.12 + 0.03 * (count || 3))
+/** How thick a box set is, counted in single cases: two titles (or fewer) make it 1.5, and each one after adds a quarter. */
+export const thickness = (count: number) => 1.5 + 0.25 * Math.max(0, count - 2)
+
+/** A box set's side as a share of its height. (A single case's spine is 0.128 of its height.) */
+export const depthRatio = (count: number) => 0.128 * thickness(count)
 
 /** Longer names than this run down the side in two columns, as they do on real boxes. */
 const LONG_TITLE = 22

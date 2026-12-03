@@ -215,6 +215,8 @@
 
 .sm-cover {
   display: flex;
+  flex-wrap: wrap;
+  overflow-x: auto;
   align-items: flex-end;
   gap: 14px;
   padding: 10px 12px;
@@ -223,6 +225,8 @@
 }
 
 .sm-cover-side {
+  flex: 1 1 190px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -475,10 +479,6 @@
 
   .sm-two .sm-field {
     flex: 1 1 130px;
-  }
-
-  .sm-cover {
-    flex-wrap: wrap;
   }
 }
 

@@ -185,6 +185,8 @@ export function Shelf() {
 
   const spines = view === 'spines'
   const height = spines ? spineShelf(width) : caseHeight(width)
+  // No spine is wider than the shelf (once its width is known).
+  const spineMax = width > SIDE * 2 ? width - SIDE * 2 : undefined
   const chooseView = (next: View) => {
     setView(next)
     try {
@@ -200,7 +202,7 @@ export function Shelf() {
     let row: Item[] = []
     let used = 0
     for (const item of shown) {
-      const w = spines ? spineWidth(modelOf(item), height, boxOf(item), spineMin) : widthOf(item, height)
+      const w = spines ? spineWidth(modelOf(item), height, boxOf(item), spineMin, spineMax) : widthOf(item, height)
       if (row.length > 0 && used + gap + w > room) {
         packed.push(row)
         row = []
@@ -211,7 +213,7 @@ export function Shelf() {
     }
     if (row.length > 0) packed.push(row)
     return packed
-  }, [shown, width, height, spines, spineMin])
+  }, [shown, width, height, spines, spineMin, spineMax])
 
   return (
     <div className="sh">
@@ -316,7 +318,7 @@ export function Shelf() {
                           aria-label={[item.title, item.platform, item.edition && item.edition !== 'Standard' ? item.edition : '', setLabel(item)].filter(Boolean).join(', ')}
                         >
                           {spines ? (
-                            <Spine model={modelOf(item)} platform={item.platform} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} shelf={height} box={boxOf(item)} min={spineMin} />
+                            <Spine model={modelOf(item)} platform={item.platform} title={item.title} cover={item.cover ? coverUrl(item.cover) : null} shelf={height} box={boxOf(item)} min={spineMin} max={spineMax} />
                           ) : (
                             <ItemCase item={item} />
                           )}
@@ -352,6 +354,9 @@ export function Shelf() {
 function Details({ item, onClose }: { item: Item; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => root.current?.focus(), [])
+  // A thick box set is shown a little smaller if that is what it takes to fit across the card.
+  const across = Math.min(window.innerWidth, 520) - 56
+  const caseTall = item.boxset ? Math.min(230, Math.floor(across / (modelOf(item).ratio + depthRatio(item.contents.length)))) : 230
   const facts: [string, string][] = [
     ['Type', item.kind === 'game' ? 'Video game' : 'Film'],
     [item.kind === 'game' ? 'Platform' : 'Format', item.platform],
@@ -383,7 +388,7 @@ function Details({ item, onClose }: { item: Item; onClose: () => void }) {
           </div>
         </div>
         <div className="sh-props-body">
-          <ItemCase item={item} height={230} />
+          <ItemCase item={item} height={caseTall} />
           <div className="sh-facts">
             <h2>{item.title}</h2>
             <dl>

@@ -1,0 +1,55 @@
+# Barcode lookup relay for the home server. On TrueNAS: Apps > Discover Apps > ⋮ > Install via YAML, name it
+# "upc-relay", and paste this whole file.
+#
+# The barcode service counts its free 100 lookups a day by internet address. Asked from here, they count against the
+# home connection instead of the addresses Cloudflare shares between many sites. The relay answers one request,
+# GET /lookup?upc=<12 or 13 digits>, and sends the service that number and nothing else: none of the headers it was
+# called with (the Access token among them) go any further. It holds no secrets and stores nothing.
+#
+# It must only be reachable from outside through the Cloudflare Tunnel, behind a Cloudflare Access service token
+# (see "Home relay" in the README). Don't forward the port on the router.
+#
+# Compose treats a dollar sign specially, so the code below has none.
+services:
+  upc-relay:
+    image: node:24-alpine
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "30790:8080"
+    command:
+      - node
+      - -e
+      - |
+        const http = require('node:http')
+        http
+          .createServer(async (req, res) => {
+            const url = new URL(req.url, 'http://relay')
+            const upc = url.searchParams.get('upc') || ''
+            if (req.method !== 'GET' || url.pathname !== '/lookup' || upc.length < 12 || upc.length > 13 || /\D/.test(upc)) {
+              res.writeHead(404).end()
+              return
+            }
+            try {
+              const from = await fetch('https://api.upcitemdb.com/prod/trial/lookup?upc=' + upc, {
+                headers: { Accept: 'application/json', 'User-Agent': 'media-shelf' },
+                signal: AbortSignal.timeout(6000),
+              })
+              const body = await from.text()
+              // X-Relay tells the site that this answer came through here, not from an error page on the way.
+              const headers = { 'Content-Type': 'application/json', 'X-Relay': 'upc' }
+              const left = from.headers.get('x-ratelimit-remaining')
+              if (left) headers['X-RateLimit-Remaining'] = left
+              res.writeHead(from.status, headers).end(body)
+              console.log(upc, from.status, 'left today:', left)
+            } catch (err) {
+              console.error(upc, String(err))
+              res.writeHead(502).end()
+            }
+          })
+          .listen(8080, () => console.log('upc-relay listening'))

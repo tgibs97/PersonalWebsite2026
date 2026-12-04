@@ -17,7 +17,10 @@
   "vars": {
     // Public. The real Turnstile widget's sitekey (local dev uses the dummy key from .dev.vars).
     // The matching secret is NOT stored here: see .dev.vars.example.
-    "TURNSTILE_SITE_KEY": "0x4AAAAAAGEFxsVhertb8qWj"
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGEFxsVhertb8qWj",
+    // The barcode lookup relay on the home server (relay/upc-relay.yaml). Not secret: Cloudflare Access refuses it
+    // without the service token, and it is only used once the two UPC_ACCESS_* secrets are set.
+    "UPC_RELAY_URL": "https://upc-origin.trentgibson.com"
   },
   // Storage. D1 is the database (items, purchases); R2 holds the wishlist's pictures. Both are free at this
   // size. Locally they run in memory-on-disk under .wrangler/ and need no setup beyond `npm run db:migrate`.

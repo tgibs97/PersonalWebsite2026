@@ -28,7 +28,26 @@ interface Answer {
   title?: string
   read?: ListingRead | null
   owned?: { id: string; title: string; platform: string; edition: string }[]
+  /** Answered from what the site already knew, so no lookup was used. */
+  remembered?: boolean
+  /** Lookups left today for whoever asked, if the service said. */
+  left?: number | null
+  via?: 'home' | 'direct' | 'home-failed'
+  homeStatus?: number
   error?: string
+}
+
+/** What this lookup cost, and which way it went (worker/shelf-sources.ts). */
+function allowance({ remembered, left, via, homeStatus }: Answer): string {
+  if (remembered) return 'Answered from memory, so no lookup was used.'
+  const count = typeof left === 'number' ? `${left} ${left === 1 ? 'lookup' : 'lookups'} left today` : ''
+  if (via === 'home') return count ? `${count}, through your home server.` : 'Asked through your home server.'
+  if (via === 'home-failed') {
+    // The number is what stood in the way: 403 or 302 is the Access token, 502 or 530 the tunnel or server.
+    const why = homeStatus ? `error ${homeStatus}` : 'no reply'
+    return `Your home server couldn’t be reached (${why}), so the shared route was used instead.${count ? ` ${count} there.` : ''}`
+  }
+  return count ? `${count} on the shared allowance.` : ''
 }
 
 async function ask(code: string): Promise<Answer> {
@@ -44,7 +63,7 @@ async function ask(code: string): Promise<Answer> {
 const NOTHING: Record<string, string> = {
   unknown: 'The barcode service doesn’t know this one.',
   fast: 'The barcode service says that was too soon. Wait a few seconds and press Look up again.',
-  spent: 'The barcode service has no lookups left today (it shares them with others).',
+  spent: 'The barcode service has no lookups left for today.',
   error: 'The barcode service didn’t answer properly.',
 }
 
@@ -188,6 +207,7 @@ export function BarcodeField({
           {NOTHING[done.outcome]} {onFound ? 'Type the title as usual; the barcode is still saved with the item.' : ''}
         </p>
       )}
+      {done?.ok && allowance(done) && <p className="sm-listing">{allowance(done)}</p>}
     </div>
   )
 }

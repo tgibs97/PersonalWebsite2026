@@ -44,6 +44,12 @@ IGDB_CLIENT_SECRET=
 # Testing only: the address of a local stand-in for those services. Ignored unless TURNSTILE_TEST_MODE is "true".
 SHELF_MOCK_BASE=
 
+# Optional. Barcode lookups go through a relay on the home server (relay/upc-relay.yaml), whose address is
+# UPC_RELAY_URL in wrangler.jsonc, when this Access service token is set. Without it the Worker asks the barcode
+# service directly. In production set both with `wrangler secret put`.
+UPC_ACCESS_CLIENT_ID=
+UPC_ACCESS_CLIENT_SECRET=
+
 # Production only (set with `wrangler secret put` / the dashboard, not here):
 #   TURNSTILE_SITE_KEY      your real widget's sitekey (a plain var in wrangler.jsonc)
 #   TURNSTILE_SECRET_KEY    your real widget's secret

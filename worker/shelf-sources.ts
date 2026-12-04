@@ -378,8 +378,9 @@ export async function fetchCover(env: Env, source: CoverSource, ref: string): Pr
 /*
  * What the barcode on a box stands for, from UPCitemdb's free lookup (no key needed). It only lets its own website call
  * it from a browser, so the Worker asks. The free allowance (100 a day, 6 a minute) is counted per internet address,
- * and the Worker's addresses are shared with other people's Workers, so it can be turned away through no doing of
- * ours. The answer says when that is what happened.
+ * and the Worker's addresses are shared with other people's Workers, so asked directly it can be turned away through
+ * no doing of ours. So the question goes to a relay on the home server when there is one (relay/upc-relay.yaml), which
+ * asks from the home address. The answer says which way it went.
  */
 export type BarcodeAnswer = (
   | { outcome: 'found'; title: string; brand: string }
@@ -390,15 +391,46 @@ export type BarcodeAnswer = (
 ) & {
   /** How many lookups the service says are left today for the address that asked, if it says. */
   left: number | null
+  /** Which way it was asked: the home relay, directly (no relay is set up), or directly because the relay failed. Absent when remembered. */
+  via?: 'home' | 'direct' | 'home-failed'
+  /** With 'home-failed', what the way to the relay answered: an HTTP status, or 0 for nothing at all. */
+  homeStatus?: number
+}
+
+/** The relay, if it is set up: its address, and the Access service token that is the only way in. */
+function homeRelay(env: Env): { url: string; headers: Record<string, string> } | null {
+  const { UPC_RELAY_URL: url, UPC_ACCESS_CLIENT_ID: id, UPC_ACCESS_CLIENT_SECRET: secret } = env
+  if (!url || !id || !secret) return null
+  // The token only ever travels encrypted (a test's stand-in on this computer excepted).
+  if (!url.startsWith('https://') && !(env.TURNSTILE_TEST_MODE === 'true' && url.startsWith('http://127.0.0.1:'))) return null
+  return { url: url.replace(/\/+$/, ''), headers: { 'CF-Access-Client-Id': id, 'CF-Access-Client-Secret': secret } }
+}
+
+const UPC_HEADERS = { Accept: 'application/json', 'User-Agent': 'media-shelf' }
+
+/** The response, or null if there was none in time. Redirects aren't followed: the token must not travel elsewhere. */
+async function tryFetch(url: string, headers: Record<string, string>): Promise<Response | null> {
+  try {
+    return await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(8000) })
+  } catch {
+    return null
+  }
 }
 
 export async function lookupBarcode(env: Env, code: string): Promise<BarcodeAnswer> {
-  let res: Response
-  try {
-    res = await fetch(`${bases(env).upc}/lookup?upc=${code}`, { headers: { Accept: 'application/json', 'User-Agent': 'media-shelf' }, signal: AbortSignal.timeout(8000) })
-  } catch {
-    return { outcome: 'error', status: 0, left: null }
-  }
+  const direct = async () => readBarcodeAnswer(await tryFetch(`${bases(env).upc}/lookup?upc=${code}`, UPC_HEADERS))
+  const relay = homeRelay(env)
+  if (!relay) return { ...(await direct()), via: 'direct' }
+
+  const res = await tryFetch(`${relay.url}/lookup?upc=${code}`, { ...UPC_HEADERS, ...relay.headers })
+  // Whatever the service said through the relay stands. Being turned away there is no reason to try another way round.
+  if (res?.headers.get('x-relay') === 'upc') return { ...(await readBarcodeAnswer(res)), via: 'home' }
+  // The server is off, or the tunnel or token is wrong: ask directly, so scanning still works.
+  return { ...(await direct()), via: 'home-failed', homeStatus: res?.status ?? 0 }
+}
+
+async function readBarcodeAnswer(res: Response | null): Promise<BarcodeAnswer> {
+  if (!res) return { outcome: 'error', status: 0, left: null }
   const header = res.headers.get('x-ratelimit-remaining')
   const left = header !== null && /^\d+$/.test(header) ? Number(header) : null
   const body = (await res.json().catch(() => null)) as { code?: unknown; items?: { title?: unknown; brand?: unknown }[] } | null

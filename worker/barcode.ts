@@ -29,8 +29,8 @@ export async function aboutBarcode(env: Env, code: string) {
     answer = kept.title ? { outcome: 'found', title: kept.title, brand: kept.brand, left: null } : { outcome: 'unknown', left: null }
   } else {
     answer = await lookupBarcode(env, code)
-    // So the logs show how often the shared allowance turns the site away.
-    console.log(JSON.stringify({ message: 'shelf: barcode lookup', outcome: answer.outcome, left: answer.left }))
+    // So the logs show which way lookups go, and how often the site is turned away.
+    console.log(JSON.stringify({ message: 'shelf: barcode lookup', outcome: answer.outcome, left: answer.left, via: answer.via, homeStatus: answer.homeStatus }))
     // Only a real answer is kept: being turned away, or a fault, says nothing about the barcode.
     if (answer.outcome === 'found' || answer.outcome === 'unknown') {
       await env.DB.prepare('INSERT OR REPLACE INTO barcode_titles (barcode, title, brand, looked_at) VALUES (?1, ?2, ?3, ?4)')

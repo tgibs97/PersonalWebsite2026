@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Spinner } from '../../os/Spinner'
 import type { Kind } from '../shelf/cases'
+import { BarcodeScanner } from './BarcodeScanner'
 
 /*
- * The barcode box at the top of the Shelf Manager's editor. Type or paste the digits under the bars (a USB scanner
- * types them too, and presses Enter) and it says what the release is and whether it is already on the shelf.
- * The Worker side is worker/barcode.ts.
+ * The barcode box at the top of the Shelf Manager's editor. Scan the box with the camera (BarcodeScanner.tsx), or
+ * type or paste the digits under the bars (a USB scanner types them too, and presses Enter), and it says what the
+ * release is and whether it is already on the shelf. The Worker side is worker/barcode.ts.
  */
 
 /** What the Worker read from the listing: a starting point for a new item. */
@@ -66,6 +67,13 @@ export function BarcodeField({
   onMissed?: () => void
 }) {
   const [answer, setAnswer] = useState<Answer | 'looking' | null>(null)
+  const [scanning, setScanning] = useState(false)
+  /** Why the camera stopped without reading anything. */
+  const [problem, setProblem] = useState('')
+  // Browsers offer the camera only to secure (https) pages.
+  const hasCamera = !!navigator.mediaDevices?.getUserMedia
+  // On a touch screen, putting the cursor in the box would raise the keyboard over the Scan button.
+  const [touch] = useState(() => window.matchMedia('(pointer: coarse)').matches)
   /** Goes up whenever an answer on its way is no longer wanted. */
   const asked = useRef(0)
   useEffect(
@@ -75,9 +83,12 @@ export function BarcodeField({
     [],
   )
 
-  async function lookUp() {
-    const typed = value.trim()
-    if (!typed || answer === 'looking') return
+  /** `scanned` is a number just read by the camera, which `value` doesn't hold yet. */
+  async function lookUp(scanned?: string) {
+    const typed = (scanned ?? value).trim()
+    if (!typed || (answer === 'looking' && !scanned)) return
+    setScanning(false)
+    setProblem('')
     const mine = ++asked.current
     setAnswer('looking')
     const got = await ask(typed)
@@ -103,13 +114,15 @@ export function BarcodeField({
             inputMode="numeric"
             value={value}
             maxLength={20}
-            autoFocus={autoFocus}
+            autoFocus={autoFocus && !(touch && hasCamera)}
             autoComplete="off"
             spellCheck={false}
-            placeholder="The numbers under the bars (optional)"
+            placeholder="Digits under the bars"
             onChange={(e) => {
               asked.current += 1
               setAnswer(null)
+              setScanning(false)
+              setProblem('')
               onChange(e.target.value)
             }}
             onKeyDown={(e) => {
@@ -122,7 +135,34 @@ export function BarcodeField({
         <button type="button" className="xp-button sm-small" onClick={() => void lookUp()} disabled={!value.trim() || answer === 'looking'}>
           Look up
         </button>
+        {hasCamera && (
+          <button
+            type="button"
+            className="xp-button sm-small"
+            onClick={() => {
+              asked.current += 1
+              setAnswer(null)
+              setProblem('')
+              setScanning((on) => !on)
+            }}
+          >
+            {scanning ? 'Cancel' : 'Scan'}
+          </button>
+        )}
       </div>
+      {scanning && (
+        <BarcodeScanner
+          onRead={(code) => {
+            onChange(code)
+            void lookUp(code)
+          }}
+          onClose={(why) => {
+            setScanning(false)
+            setProblem(why ?? '')
+          }}
+        />
+      )}
+      {problem && <p className="sm-error">{problem}</p>}
       {answer === 'looking' && <Spinner label="Looking up the barcode…" />}
       {done && !done.ok && <p className="sm-error">{done.error ?? 'That didn’t work.'}</p>}
       {others.length > 0 && (

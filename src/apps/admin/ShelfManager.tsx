@@ -3,13 +3,14 @@ import { shrinkPicture } from '../../os/shrinkPicture'
 import { Spinner } from '../../os/Spinner'
 import { Case, coverUrl, editionsFor, isCriterion, modelFor, platformsFor, sideColorFor, type Fit, type Kind } from '../shelf/cases'
 import { fetchReviews, Stars, type Reviews } from '../shelf/review'
-import { BarcodePanel } from './BarcodePanel'
+import { BarcodeField, type ListingRead } from './BarcodeField'
 import { LetterboxdPanel } from './LetterboxdPanel'
 import css from '../../styles/shelf-manager.css?inline'
 
 /*
  * Shelf Manager (Trent only): add, change and remove the games and films on the Shelf. Box art can be looked up
  * (films from TMDB, games from IGDB) or Trent's own picture uploaded; either way the Worker keeps its own copy.
+ * A new item can start from the barcode on its box (BarcodeField.tsx).
  * The Worker side is worker/shelf.ts (/api/shelf-admin).
  */
 
@@ -32,6 +33,7 @@ interface Item {
   contents: string[]
   sideColor: string
   letterboxdUrl: string
+  barcode: string
 }
 
 /** What is inside one TMDB collection, for filling in a box set. */
@@ -88,8 +90,8 @@ async function call(method: string, path: string, body?: unknown): Promise<Calle
 
 const errorOf = (r: Called, fallback: string) => (typeof r.data.error === 'string' ? r.data.error : fallback)
 
-/** An item's id, 'new' for a new one, 'letterboxd' or 'barcodes' for those pages, or nothing. */
-type Selection = string | 'new' | 'letterboxd' | 'barcodes' | null
+/** An item's id, 'new' for a new one, 'letterboxd' for the Letterboxd page, or nothing. */
+type Selection = string | 'new' | 'letterboxd' | null
 
 /** What a new item starts with: the same kind, platform and edition as the one before, so a run of similar items is quick to enter. */
 interface Preset {
@@ -119,13 +121,13 @@ export function ShelfManager() {
   const items = state.phase === 'ready' ? state.items : []
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
   const shown = useMemo(
-    () => items.filter((i) => words.every((w) => `${i.title} ${i.platform} ${i.edition} ${i.genre} ${i.kind}`.toLowerCase().includes(w))),
+    () => items.filter((i) => words.every((w) => `${i.title} ${i.platform} ${i.edition} ${i.genre} ${i.kind} ${i.barcode}`.toLowerCase().includes(w))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [items, filter],
   )
   const current = selected && selected !== 'new' ? items.find((i) => i.id === selected) ?? null : null
   // If the selected item vanished (deleted elsewhere), fall back to nothing.
-  const effective: Selection = selected === 'new' || selected === 'letterboxd' || selected === 'barcodes' ? selected : current ? current.id : null
+  const effective: Selection = selected === 'new' || selected === 'letterboxd' ? selected : current ? current.id : null
 
   function choose(next: Selection) {
     if (next === effective && next !== 'new') return
@@ -191,9 +193,6 @@ export function ShelfManager() {
                 <button type="button" className="sm-link" onClick={() => choose('letterboxd')}>
                   Letterboxd reviews…
                 </button>
-                <button type="button" className="sm-link" onClick={() => choose('barcodes')}>
-                  Barcodes…
-                </button>
               </div>
             </div>
 
@@ -203,8 +202,6 @@ export function ShelfManager() {
               </div>
             ) : effective === 'letterboxd' ? (
               <LetterboxdPanel />
-            ) : effective === 'barcodes' ? (
-              <BarcodePanel />
             ) : (
               <Editor
                 key={effective === 'new' ? `new-${preset.kind}-${preset.platform}-${preset.edition}-${items.length}` : effective}
@@ -254,12 +251,13 @@ interface Draft {
   sideColor: string
   /** The film on Letterboxd, or '' to match by title and year. */
   letterboxdUrl: string
+  barcode: string
 }
 
 const draftOf = (item: Item | null, preset: Preset): Draft =>
   item
-    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art, fit: item.fit, posX: item.posX, posY: item.posY, zoom: item.zoom, boxset: item.boxset, contents: item.contents.join('\n'), sideColor: item.sideColor, letterboxdUrl: item.letterboxdUrl }
-    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box', fit: 'cover', posX: 50, posY: 0, zoom: 100, boxset: false, contents: '', sideColor: '', letterboxdUrl: '' }
+    ? { kind: item.kind, title: item.title, platform: item.platform, edition: item.edition || 'Standard', year: item.year === null ? '' : String(item.year), genre: item.genre, notes: item.notes, art: item.art, fit: item.fit, posX: item.posX, posY: item.posY, zoom: item.zoom, boxset: item.boxset, contents: item.contents.join('\n'), sideColor: item.sideColor, letterboxdUrl: item.letterboxdUrl, barcode: item.barcode }
+    : { kind: preset.kind, title: '', platform: preset.platform, edition: preset.edition, year: '', genre: '', notes: '', art: 'box', fit: 'cover', posX: 50, posY: 0, zoom: 100, boxset: false, contents: '', sideColor: '', letterboxdUrl: '', barcode: '' }
 
 function Editor({
   item,
@@ -278,6 +276,10 @@ function Editor({
   const [cover, setCover] = useState<Pending | null>(null)
   const [dropCover, setDropCover] = useState(false)
   const [finding, setFinding] = useState(false)
+  /** The title search a barcode asked for. A new number starts the search afresh. */
+  const [scanned, setScanned] = useState({ n: 0, also: [] as string[], reveal: false })
+  /** The details showing came from a barcode (and the title hasn't since been retyped). */
+  const fromScan = useRef(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [askDelete, setAskDelete] = useState(false)
@@ -346,6 +348,7 @@ function Editor({
       sideColor: draft.sideColor,
       // A box set's titles are matched one by one, and games aren't on Letterboxd.
       letterboxdUrl: draft.kind === 'film' && !draft.boxset ? draft.letterboxdUrl.trim() : '',
+      barcode: draft.barcode.trim(),
       ...(cover && 'source' in cover ? { cover: { source: cover.source, ref: cover.ref } } : dropCover ? { cover: null } : {}),
     }
     const r = item ? await call('PUT', `/items/${item.id}`, body) : await call('POST', '/items', body)
@@ -354,9 +357,9 @@ function Editor({
       return setMessage(errorOf(r, 'That did not save. Try again.'))
     }
     const id = item ? item.id : String(r.data.id)
-    // The site tidies a link (adds https:// and so on): show it as it was kept, so it doesn’t look unsaved.
-    const kept = r.data.letterboxdUrl
-    if (typeof kept === 'string') setDraft((d) => ({ ...d, letterboxdUrl: kept }))
+    // The site tidies a link and a barcode: show them as they were kept, so they don’t look unsaved.
+    const { letterboxdUrl, barcode } = r.data
+    if (typeof letterboxdUrl === 'string' && typeof barcode === 'string') setDraft((d) => ({ ...d, letterboxdUrl, barcode }))
     // The person's own picture goes up once the item exists.
     if (cover && 'file' in cover) {
       const up = await call('POST', `/items/${id}/cover`, cover.file)
@@ -414,8 +417,43 @@ function Editor({
     setMessage('')
   }
 
+  /** A new item filled in from its barcode, with the title searched for straight away. */
+  function fromBarcode(read: ListingRead, warned: boolean) {
+    setDraft((d) => {
+      const kind = read.kind ?? d.kind
+      const platforms = platformsFor(kind)
+      const platform = platforms.includes(read.platform) ? read.platform : platforms.includes(d.platform) ? d.platform : platforms[0]
+      const edition = read.edition || 'Standard'
+      // Whatever was filled in for an earlier number goes with it.
+      return { ...d, kind, platform, edition, boxset: read.boxset, contents: '', title: read.title, year: read.year ? String(read.year) : '', genre: '', letterboxdUrl: '' }
+    })
+    fromScan.current = true
+    setCover(null)
+    setScanned((s) => ({ n: s.n + 1, also: read.also, reveal: !warned }))
+    setFinding(true)
+    setMessage('')
+  }
+
+  /** Nothing known about the new number: an earlier box's details mustn't be left under it. */
+  function clearScanned() {
+    if (!fromScan.current) return
+    fromScan.current = false
+    setDraft((d) => ({ ...draftOf(null, preset), barcode: d.barcode }))
+    setCover(null)
+    setFinding(false)
+  }
+
   return (
     <div className="sm-editor">
+      <BarcodeField
+        value={draft.barcode}
+        itemId={item?.id ?? null}
+        autoFocus={!item}
+        onChange={(barcode) => set({ barcode })}
+        onFound={item ? undefined : fromBarcode}
+        onMissed={item ? undefined : clearScanned}
+      />
+
       <div className="sm-kinds" role="group" aria-label="Type">
         <button className="sm-kind" aria-pressed={draft.kind === 'game'} onClick={() => setKind('game')} type="button">
           Video game
@@ -427,7 +465,15 @@ function Editor({
 
       <label className="sm-field">
         <span>Title</span>
-        <input type="text" value={draft.title} maxLength={150} onChange={(e) => set({ title: e.target.value })} autoFocus={!item} />
+        <input
+          type="text"
+          value={draft.title}
+          maxLength={150}
+          onChange={(e) => {
+            fromScan.current = false
+            set({ title: e.target.value })
+          }}
+        />
       </label>
 
       <div className="sm-two">
@@ -586,7 +632,7 @@ function Editor({
             <small>{cover ? 'The new picture is saved with the item.' : 'The case changes with the platform or format and the edition.'}</small>
           </div>
         </div>
-        {finding && <Finder kind={draft.kind} initial={draft.title} boxset={draft.boxset} onPick={picked} />}
+        {finding && <Finder key={scanned.n} kind={draft.kind} initial={draft.title.slice(0, 80)} also={scanned.also} reveal={scanned.reveal} boxset={draft.boxset} onPick={picked} />}
       </div>
 
       {busy ? <Spinner label={message || 'Working…'} /> : message && <p className="sm-error">{message}</p>}
@@ -657,11 +703,17 @@ function LetterboxdMatch({ item, dirty }: { item: Item | null; dirty: boolean })
 function Finder({
   kind,
   initial,
+  also,
+  reveal,
   boxset,
   onPick,
 }: {
   kind: Kind
   initial: string
+  /** Shorter titles to try if the first search finds nothing. */
+  also: string[]
+  /** Scroll down to the matches, which are otherwise out of sight, once the first search is done. */
+  reveal: boolean
   boxset: boolean
   onPick: (c: Candidate, cover: { ref: string; thumb: string } | null, fill: boolean, set?: CollectionDetail) => void
 }) {
@@ -673,23 +725,42 @@ function Finder({
   const [posters, setPosters] = useState<{ ref: string; thumb: string }[] | null>(null)
   const [pickedRef, setPickedRef] = useState<string | null>(null)
 
-  async function search() {
+  async function search(instead: string[] = []) {
     const q = query.trim()
     if (!q) return
     setBusy(true)
     setError('')
     setChosen(null)
     setPosters(null)
-    const r = await call('GET', `/lookup?kind=${kind}&q=${encodeURIComponent(q)}${boxset ? '&set=1' : ''}`)
+    const ask = (words: string) => call('GET', `/lookup?kind=${kind}&q=${encodeURIComponent(words)}${boxset ? '&set=1' : ''}`)
+    let r = await ask(q)
+    for (const shorter of instead) {
+      if (!r.ok || (r.data.results as Candidate[]).length > 0) break
+      setQuery(shorter)
+      r = await ask(shorter)
+    }
     setBusy(false)
     if (!r.ok) return setError(errorOf(r, 'The search did not work. Try again.'))
     setResults(r.data.results as Candidate[])
   }
 
+  const box = useRef<HTMLDivElement>(null)
+  const toReveal = useRef(reveal)
+  useEffect(() => {
+    if (!toReveal.current || !results) return
+    toReveal.current = false
+    const editor = box.current?.closest('.sm-editor')
+    if (!box.current || !editor) return
+    // Only the editor is scrolled, and no further than brings the matches into view.
+    const below = box.current.getBoundingClientRect().bottom - editor.getBoundingClientRect().bottom
+    const spare = box.current.getBoundingClientRect().top - editor.getBoundingClientRect().top
+    if (below > 0) editor.scrollTop += Math.min(below + 8, spare)
+  }, [results])
+
   // Searches once as it opens, if there is a title to look for.
   const first = useRef(true)
   useEffect(() => {
-    if (first.current && initial.trim()) void search()
+    if (first.current && initial.trim()) void search(also)
     first.current = false
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -715,7 +786,7 @@ function Finder({
   }
 
   return (
-    <div className="sm-finder">
+    <div className="sm-finder" ref={box}>
       <form
         className="sm-finder-bar"
         onSubmit={(e) => {

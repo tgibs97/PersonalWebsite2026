@@ -1,6 +1,7 @@
+import { aboutBarcode } from './barcode'
 import { json, readJson, readLimited } from './http'
 import { letterboxdAdmin, refreshFeedIfStale, reviewsFor, scoresFor } from './letterboxd'
-import { fetchCover, filmCollection, filmPosters, lookupBarcode, searchFilms, searchGames, SourceError } from './shelf-sources'
+import { fetchCover, filmCollection, filmPosters, searchFilms, searchGames, SourceError } from './shelf-sources'
 import { cleanBarcode, cleanQuery, isKind, LIMITS, parseShelfItem, type CoverSource } from './shelf-validate'
 import { isAdmin, type UserId } from './users'
 import { isUuid, sniffImage } from './wishlist-validate'
@@ -17,14 +18,14 @@ import { isUuid, sniffImage } from './wishlist-validate'
  *   /api/shelf-admin        the Shelf Manager, for Trent only. (A separate prefix, so the Control Panel can switch
  *                           the Shelf and the Manager off independently.)
  *     GET    /items                       every item
- *     POST   /items                       add one          { kind, title, platform, edition, year, genre, notes, cover? }
+ *     POST   /items                       add one          { kind, title, platform, edition, year, genre, notes, cover?, barcode? }
  *     PUT    /items/<id>                  change one       (the same; leave "cover" out to keep the picture)
  *     DELETE /items/<id>                  remove one, and its picture
  *     POST   /items/<id>/cover            put the raw picture file on it (the person's own picture)
  *     GET    /lookup?kind=film|game&q=    search TMDB (films) or IGDB (games) for box art
  *     GET    /lookup/posters?id=          the posters TMDB has for one film, show, season or collection
  *     GET    /lookup/collection?id=       what is in one TMDB collection (for a box set)
- *     GET    /lookup/barcode?code=        what UPCitemdb says a barcode stands for
+ *     GET    /lookup/barcode?code=        what a barcode stands for, and which items already have it (barcode.ts)
  *     GET    /letterboxd                  how many reviews are held, and when they last came in
  *     POST   /letterboxd/import           part of Trent's Letterboxd export   { replace, films }
  *     POST   /letterboxd/feed             read the diary feed now
@@ -66,6 +67,7 @@ interface Row {
   zoom: number
   created_at: number
   letterboxd_url: string
+  barcode: string
 }
 
 /** The stored list of what is in a box set. */
@@ -162,11 +164,11 @@ async function route(request: Request, env: Env, ctx: ExecutionContext, user: Us
 
 // ---------- Reading ----------
 
-/** Every item. The Shelf also gets each one's Letterboxd score, to sort by (the manager has no use for it). */
+/** Every item. The Shelf also gets each one's Letterboxd score, to sort by; only the manager gets the barcodes. */
 async function list(env: Env, scored = false): Promise<Response> {
   const { results } = await env.DB.prepare('SELECT * FROM shelf_items ORDER BY title COLLATE NOCASE').all<Row>()
   const items = results.map(toItem)
-  if (!scored) return json({ ok: true, items })
+  if (!scored) return json({ ok: true, items: results.map((r) => ({ ...toItem(r), barcode: r.barcode })) })
   const scores = await scoresFor(env, items)
   return json({ ok: true, items: items.map((item) => ({ ...item, score: scores.get(item.id) ?? null })) })
 }
@@ -222,10 +224,10 @@ async function createItem(request: Request, env: Env): Promise<Response> {
   const now = Date.now()
   try {
     await env.DB.prepare(
-      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, letterboxd_url, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?10, ?10)`,
+      `INSERT INTO shelf_items (id, kind, title, platform, edition, year, genre, notes, cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, letterboxd_url, barcode, created_at, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?10, ?10)`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art, i.fit ?? 'cover', i.posX ?? 50, i.posY ?? 0, i.boxset ? 1 : 0, JSON.stringify(i.contents ?? []), i.sideColor ?? '', i.zoom ?? 100, i.letterboxdUrl ?? '')
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, now, art, i.fit ?? 'cover', i.posX ?? 50, i.posY ?? 0, i.boxset ? 1 : 0, JSON.stringify(i.contents ?? []), i.sideColor ?? '', i.zoom ?? 100, i.letterboxdUrl ?? '', i.barcode ?? '')
       .run()
   } catch (err) {
     await dropCover(env, cover)
@@ -237,9 +239,9 @@ async function createItem(request: Request, env: Env): Promise<Response> {
 async function updateItem(request: Request, env: Env, id: string): Promise<Response> {
   const parsed = parseShelfItem(await readJson(request, LIMITS.jsonBytes))
   if (!parsed.ok) return json({ ok: false, error: parsed.error }, 400)
-  const existing = await env.DB.prepare('SELECT cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, letterboxd_url FROM shelf_items WHERE id = ?')
+  const existing = await env.DB.prepare('SELECT cover, art, fit, pos_x, pos_y, boxset, contents, side_color, zoom, letterboxd_url, barcode FROM shelf_items WHERE id = ?')
     .bind(id)
-    .first<{ cover: string | null; art: string; fit: string; pos_x: number; pos_y: number; boxset: number; contents: string; side_color: string; zoom: number; letterboxd_url: string }>()
+    .first<{ cover: string | null; art: string; fit: string; pos_x: number; pos_y: number; boxset: number; contents: string; side_color: string; zoom: number; letterboxd_url: string; barcode: string }>()
   if (!existing) return gone()
 
   const i = parsed.value
@@ -257,18 +259,19 @@ async function updateItem(request: Request, env: Env, id: string): Promise<Respo
   const contents = i.contents === undefined ? existing.contents : JSON.stringify(i.contents)
   const sideColor = i.sideColor ?? existing.side_color
   const letterboxdUrl = i.letterboxdUrl ?? existing.letterboxd_url
+  const barcode = i.barcode ?? existing.barcode
   try {
     await env.DB.prepare(
-      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, fit = ?12, pos_x = ?13, pos_y = ?14, boxset = ?15, contents = ?16, side_color = ?17, zoom = ?18, letterboxd_url = ?19, updated_at = ?10 WHERE id = ?1`,
+      `UPDATE shelf_items SET kind = ?2, title = ?3, platform = ?4, edition = ?5, year = ?6, genre = ?7, notes = ?8, cover = ?9, art = ?11, fit = ?12, pos_x = ?13, pos_y = ?14, boxset = ?15, contents = ?16, side_color = ?17, zoom = ?18, letterboxd_url = ?19, barcode = ?20, updated_at = ?10 WHERE id = ?1`,
     )
-      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art, fit, posX, posY, boxset, contents, sideColor, zoom, letterboxdUrl)
+      .bind(id, i.kind, i.title, i.platform, i.edition, i.year, i.genre, i.notes, cover, Date.now(), art, fit, posX, posY, boxset, contents, sideColor, zoom, letterboxdUrl, barcode)
       .run()
   } catch (err) {
     if (cover !== existing.cover) await dropCover(env, cover)
     throw err
   }
   if (cover !== existing.cover) await dropCover(env, existing.cover)
-  return json({ ok: true, cover, art, fit, posX, posY, zoom, boxset: boxset === 1, contents: titlesOf(contents), sideColor, letterboxdUrl })
+  return json({ ok: true, cover, art, fit, posX, posY, zoom, boxset: boxset === 1, contents: titlesOf(contents), sideColor, letterboxdUrl, barcode })
 }
 
 async function deleteItem(env: Env, id: string): Promise<Response> {
@@ -324,8 +327,5 @@ async function posters(env: Env, url: URL): Promise<Response> {
 async function barcode(env: Env, url: URL): Promise<Response> {
   const code = cleanBarcode(url.searchParams.get('code'))
   if (!code) return json({ ok: false, error: 'That isn’t a barcode number. It should be the 12 or 13 digits under the bars.' }, 400)
-  const answer = await lookupBarcode(env, code)
-  // So the logs show how often the shared allowance turns the site away.
-  console.log(JSON.stringify({ message: 'shelf: barcode lookup', outcome: answer.outcome, left: answer.left }))
-  return json({ ok: true, ...answer })
+  return json({ ok: true, ...(await aboutBarcode(env, code)) })
 }

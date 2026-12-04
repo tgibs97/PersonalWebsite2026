@@ -1,0 +1,153 @@
+import { useEffect, useRef, useState } from 'react'
+import { Spinner } from '../../os/Spinner'
+import type { Kind } from '../shelf/cases'
+
+/*
+ * The barcode box at the top of the Shelf Manager's editor. Type or paste the digits under the bars (a USB scanner
+ * types them too, and presses Enter) and it says what the release is and whether it is already on the shelf.
+ * The Worker side is worker/barcode.ts.
+ */
+
+/** What the Worker read from the listing: a starting point for a new item. */
+export interface ListingRead {
+  kind: Kind | null
+  platform: string
+  edition: string
+  boxset: boolean
+  title: string
+  also: string[]
+  year: number | null
+}
+
+interface Answer {
+  ok: boolean
+  code?: string
+  outcome?: 'found' | 'unknown' | 'fast' | 'spent' | 'error'
+  /** The listing's whole title. */
+  title?: string
+  read?: ListingRead | null
+  owned?: { id: string; title: string; platform: string; edition: string }[]
+  error?: string
+}
+
+async function ask(code: string): Promise<Answer> {
+  try {
+    const res = await fetch(`/api/shelf-admin/lookup/barcode?code=${encodeURIComponent(code)}`, { credentials: 'same-origin' })
+    return (await res.json()) as Answer
+  } catch {
+    return { ok: false, error: 'The site couldn’t be reached.' }
+  }
+}
+
+/** Why there is nothing to fill in. Whatever happened, the number is still saved with the item. */
+const NOTHING: Record<string, string> = {
+  unknown: 'The barcode service doesn’t know this one.',
+  fast: 'The barcode service says that was too soon. Wait a few seconds and press Look up again.',
+  spent: 'The barcode service has no lookups left today (it shares them with others).',
+  error: 'The barcode service didn’t answer properly.',
+}
+
+export function BarcodeField({
+  value,
+  itemId,
+  autoFocus,
+  onChange,
+  onFound,
+  onMissed,
+}: {
+  value: string
+  /** The item being edited, so it isn't reported as another that has this barcode. */
+  itemId: string | null
+  autoFocus: boolean
+  onChange: (code: string) => void
+  /** For a new item: fill it in from what was found. `warned`: something up here needs reading first. */
+  onFound?: (read: ListingRead, warned: boolean) => void
+  /** A lookup ended with nothing to fill in from. */
+  onMissed?: () => void
+}) {
+  const [answer, setAnswer] = useState<Answer | 'looking' | null>(null)
+  /** Goes up whenever an answer on its way is no longer wanted. */
+  const asked = useRef(0)
+  useEffect(
+    () => () => {
+      asked.current += 1
+    },
+    [],
+  )
+
+  async function lookUp() {
+    const typed = value.trim()
+    if (!typed || answer === 'looking') return
+    const mine = ++asked.current
+    setAnswer('looking')
+    const got = await ask(typed)
+    if (asked.current !== mine) return
+    setAnswer(got)
+    // Spaces and dashes as printed are tidied away.
+    if (got.ok && got.code) onChange(got.code)
+    if (got.ok && got.read) onFound?.(got.read, !got.read.platform || !!got.owned?.some((o) => o.id !== itemId))
+    else if (got.ok) onMissed?.()
+  }
+
+  const done = answer === 'looking' ? null : answer
+  const others = done?.owned?.filter((o) => o.id !== itemId) ?? []
+  const read = done?.read
+
+  return (
+    <div className="sm-section">
+      <div className="sm-barcode">
+        <label className="sm-field">
+          <span>Barcode</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            value={value}
+            maxLength={20}
+            autoFocus={autoFocus}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="The numbers under the bars (optional)"
+            onChange={(e) => {
+              asked.current += 1
+              setAnswer(null)
+              onChange(e.target.value)
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              void lookUp()
+            }}
+          />
+        </label>
+        <button type="button" className="xp-button sm-small" onClick={() => void lookUp()} disabled={!value.trim() || answer === 'looking'}>
+          Look up
+        </button>
+      </div>
+      {answer === 'looking' && <Spinner label="Looking up the barcode…" />}
+      {done && !done.ok && <p className="sm-error">{done.error ?? 'That didn’t work.'}</p>}
+      {others.length > 0 && (
+        <p className="sm-owned" role="alert">
+          Already on your shelf: {others.map((o) => `${o.title} (${[o.platform, o.edition].filter(Boolean).join(', ')})`).join('; ')}
+        </p>
+      )}
+      {done?.ok && done.outcome === 'found' && (
+        <p className="sm-listing">
+          Listed as: <i>{done.title}</i>
+          {onFound && read && (
+            <>
+              <br />
+              Filled in below from that. Check it, then pick the match.
+              {read.platform === '' && <b> The listing doesn’t say which {read.kind === 'game' ? 'platform' : 'format'}.</b>}
+              {read.boxset && <b> It looks like a box set: check what’s inside.</b>}
+            </>
+          )}
+        </p>
+      )}
+      {done?.ok && done.outcome && done.outcome !== 'found' && (
+        <p className="sm-listing">
+          {NOTHING[done.outcome]} {onFound ? 'Type the title as usual; the barcode is still saved with the item.' : ''}
+        </p>
+      )}
+    </div>
+  )
+}

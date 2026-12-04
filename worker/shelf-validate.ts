@@ -72,6 +72,8 @@ export interface ShelfInput {
   zoom: number | undefined
   /** The film on Letterboxd, as a link, or '' to match it by title and year. undefined = keep. */
   letterboxdUrl: string | undefined
+  /** The barcode on the box, as digits, or '' for none. undefined = keep. */
+  barcode: string | undefined
 }
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string }
@@ -146,7 +148,14 @@ export function parseShelfItem(body: unknown): Parsed<ShelfInput> {
     letterboxdUrl = b.kind === 'film' ? link : ''
   }
 
-  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art, fit: b.fit, posX, posY, boxset: b.boxset, contents, sideColor, zoom, letterboxdUrl } }
+  let barcode: string | undefined
+  if (b.barcode !== undefined) {
+    const code = b.barcode === '' ? '' : cleanBarcode(b.barcode)
+    if (code === null) return fail('That isn’t a barcode number. It is the 12 or 13 digits under the bars; or leave it empty.')
+    barcode = code
+  }
+
+  return { ok: true, value: { kind: b.kind, title, platform, edition, year, genre, notes, cover, art: b.art, fit: b.fit, posX, posY, boxset: b.boxset, contents, sideColor, zoom, letterboxdUrl, barcode } }
 }
 
 /** What a search for box art may ask for: a short piece of text. */
@@ -155,11 +164,15 @@ export function cleanQuery(value: unknown): string | null {
   return text ? text : null
 }
 
-/** The 12 digits of an American barcode or the 13 of a European one, with a check digit that agrees; else null. */
+/**
+ * The 12 digits of an American barcode or the 13 of a European one, with a check digit that agrees; else null.
+ * (A 13-digit number starting with 0 is the same barcode as the 12 that follow, which is how it is printed and kept.)
+ */
 export function cleanBarcode(value: unknown): string | null {
   const code = typeof value === 'string' ? value.replace(/[\s-]/g, '') : ''
   if (!/^\d{12,13}$/.test(code)) return null
   // From the right, every other digit counts three times, and the total ends in 0.
   const sum = [...code].reverse().reduce((total, digit, i) => total + Number(digit) * (i % 2 ? 3 : 1), 0)
-  return sum % 10 === 0 ? code : null
+  if (sum % 10 !== 0) return null
+  return code.length === 13 && code.startsWith('0') ? code.slice(1) : code
 }
